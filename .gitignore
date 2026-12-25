@@ -1,0 +1,11 @@
+# State of doneness itself. The directory also ignores itself, so other projects need no such line.
+.doneness/
+
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+.mypy_cache/
+.ruff_cache/

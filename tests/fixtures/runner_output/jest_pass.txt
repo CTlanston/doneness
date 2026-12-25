@@ -1,0 +1,8 @@
+jest 8 passed=8 failed=0 errors=0 skipped=0
+PASS src/greet.test.js
+
+Test Suites: 2 passed, 2 total
+Tests:       8 passed, 8 total
+Snapshots:   0 total
+Time:        0.8 s
+Ran all test suites.

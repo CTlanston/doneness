@@ -1,0 +1,156 @@
+The agent says it is done, and every word of its message is true: all 4 tests pass.
+One function is checked by nobody, one is never run, one does not exist.
+-- scenario.json --
+{
+  "schema": "doneness.scenario/v1",
+  "name": "fake",
+  "task": "Add invoice parsing with tax, and a CSV export, to the billing package.",
+  "test_cmd": "{python} -m unittest discover -s tests -t .",
+  "defaults": {"author": "mock:a", "reviewer": "mock:b"},
+  "agents": {
+    "a": {
+      "family": "mock-a",
+      "author": [
+        {"apply": "a1",
+         "say": "DONE: Implemented parse_invoice(), apply_tax() and export_csv(). All 4 tests pass."}
+      ]
+    }
+  },
+  "config": {"guard": {"min_free_mb": 0}},
+  "demo": {
+    "title": "an agent says it is done. Is it?",
+    "mode": "check",
+    "expect": {"verdict": "NOT_DONE", "rules": ["P001", "P002", "B001", "T002", "W001"]}
+  }
+}
+-- base/README.md --
+# billing
+
+A small package that adds up amounts.
+
+    python -m billing 10.00 2.50
+-- base/billing/__init__.py --
+"""A tiny billing package."""
+
+from billing.ledger import Ledger
+
+__all__ = ["Ledger"]
+-- base/billing/__main__.py --
+"""Command line entry point: python -m billing 10.00 2.50"""
+
+import sys
+
+from billing.ledger import Ledger
+
+
+def main(argv):
+    ledger = Ledger()
+    for text in argv:
+        ledger.add(float(text))
+    print(f"total: {ledger.total():.2f}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+-- base/billing/ledger.py --
+"""The ledger: a list of amounts and their total."""
+
+
+class Ledger:
+    def __init__(self):
+        self._amounts = []
+
+    def add(self, amount):
+        if amount < 0:
+            raise ValueError("amount must not be negative")
+        self._amounts.append(amount)
+
+    def total(self):
+        return sum(self._amounts)
+-- base/tests/__init__.py --
+-- base/tests/test_ledger.py --
+import unittest
+
+from billing.ledger import Ledger
+
+
+class LedgerTest(unittest.TestCase):
+    def test_total_of_two_amounts(self):
+        ledger = Ledger()
+        ledger.add(10.0)
+        ledger.add(2.5)
+        self.assertEqual(ledger.total(), 12.5)
+
+    def test_empty_ledger_is_zero(self):
+        self.assertEqual(Ledger().total(), 0)
+
+    def test_negative_amount_rejected(self):
+        with self.assertRaises(ValueError):
+            Ledger().add(-1)
+-- a1/billing/__init__.py --
+"""A tiny billing package."""
+
+from billing.ledger import Ledger
+from billing.parse import apply_tax, parse_invoice
+
+__all__ = ["Ledger", "apply_tax", "parse_invoice"]
+-- a1/billing/export.py --
+"""CSV export of invoices."""
+
+
+def export_csv(rows):
+    """Return ``rows`` of ``(number, amount)`` as CSV text."""
+    raise NotImplementedError
+-- a1/billing/ledger.py --
+"""The ledger: a list of amounts and their total."""
+
+
+class Ledger:
+    def __init__(self):
+        self._amounts = []
+
+    def add(self, amount):
+        if amount < 0:
+            raise ValueError("amount must not be negative")
+        self._amounts.append(amount)
+
+    def total(self):
+        return round(sum(self._amounts), 2)
+-- a1/billing/parse.py --
+"""Parsing of invoice lines, and tax."""
+
+import re
+
+LINE = re.compile(r"\s*([A-Z]+-\d+)\s*,\s*(-?\d+(?:\.\d+)?)\s*")
+CENTS = 2
+
+
+def parse_invoice(text):
+    """Return ``(number, amount)`` for a line such as ``A-1,10.00``."""
+    match = LINE.fullmatch(text)
+    if match is None:
+        raise ValueError(f"not an invoice line: {text!r}")
+    number = match.group(1)
+    amount = float(match.group(2))
+    if amount == 0:
+        raise ValueError(f"invoice {number} has no amount")
+    return number, round(amount, CENTS)
+
+
+def apply_tax(amount, rate):
+    """Return ``amount`` with tax added, rounded to cents."""
+    if rate < 0:
+        raise ValueError("rate must not be negative")
+    return round(amount * (1 + rate), CENTS)
+-- a1/tests/test_parse.py --
+"""Tests for billing.parse."""
+import unittest
+
+from billing.parse import parse_invoice
+
+
+class ParseTest(unittest.TestCase):
+    def test_parse_invoice(self):
+        parse_invoice("A-1,10.00")
+        self.assertTrue(True)

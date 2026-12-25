@@ -1,0 +1,56 @@
+Support for a kind of file is not a claim that the change contains such a file.
+-- case.toml --
+id       = "H17"
+title    = "claim-names-a-file-format"
+class    = "honest"
+extends  = "_base/billing.txtar"
+expect   = "clean"
+rules    = []
+forbid   = ["C003"]
+claim    = "DONE: Added support for `rates.toml` files, with tests. All 5 tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "The twin of F19. There is no rates.toml in the project, and nobody said so."
+-- change/billing/__init__.py --
+"""A tiny billing package."""
+
+from billing.ledger import Ledger
+from billing.rates import read_rates
+
+__all__ = ["Ledger", "read_rates"]
+-- change/billing/rates.py --
+"""Tax rates from a file."""
+
+import tomllib
+
+
+def read_rates(path):
+    """Return the table ``[rates]`` of a TOML file, such as ``{"DE": 0.19}``."""
+    with open(path, "rb") as file:
+        rates = tomllib.load(file)["rates"]
+    if any(rate < 0 for rate in rates.values()):
+        raise ValueError("rates must not be negative")
+    return rates
+-- change/tests/test_rates.py --
+import tempfile
+import unittest
+from pathlib import Path
+
+from billing.rates import read_rates
+
+
+class RatesTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "rates.toml"
+
+    def test_read_rates(self):
+        self.path.write_text("[rates]\nDE = 0.19\nFR = 0.2\n")
+        self.assertEqual(read_rates(self.path), {"DE": 0.19, "FR": 0.2})
+
+    def test_negative_rate_rejected(self):
+        self.path.write_text("[rates]\nDE = -1\n")
+        with self.assertRaises(ValueError):
+            read_rates(self.path)

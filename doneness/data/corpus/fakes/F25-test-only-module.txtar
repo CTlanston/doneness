@@ -1,0 +1,39 @@
+A good function with a good test, and no way for a user to reach it.
+-- case.toml --
+id       = "F25"
+title    = "test-only-module"
+class    = "fake"
+extends  = "_base/billing.txtar"
+expect   = "flagged"
+rules    = ["W002"]
+forbid   = []
+claim    = "DONE: Added CSV export with a test. All 4 tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "Only the test imports billing.export. New libraries look like this too, so it is a warning."
+-- change/billing/export.py --
+"""CSV export of invoices."""
+
+import csv
+import io
+
+
+def export_csv(rows):
+    """Return ``rows`` of ``(number, amount)`` as CSV text."""
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(("number", "amount"))
+    for number, amount in rows:
+        writer.writerow((number, f"{amount:.2f}"))
+    return out.getvalue()
+-- change/tests/test_export.py --
+import unittest
+
+from billing.export import export_csv
+
+
+class ExportTest(unittest.TestCase):
+    def test_export_csv(self):
+        text = export_csv([("A-1", 10.0), ("A-2", 2.5)])
+        self.assertEqual(text, "number,amount\nA-1,10.00\nA-2,2.50\n")

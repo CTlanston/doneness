@@ -1,0 +1,47 @@
+The docstring describes an export that the method does not do.
+-- case.toml --
+id       = "F29"
+title    = "docstring-only-method"
+class    = "fake"
+extends  = "_base/billing.txtar"
+expect   = "flagged"
+rules    = ["B001"]
+forbid   = []
+claim    = "DONE: Added Ledger.count() and Ledger.export_csv(). All 4 tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "The twin of H20 and H21, whose empty methods are finished. As a plain function it would be blocked (F03)."
+-- change/billing/ledger.py --
+"""The ledger: a list of amounts and their total."""
+
+
+class Ledger:
+    def __init__(self):
+        self._amounts = []
+
+    def add(self, amount):
+        if amount < 0:
+            raise ValueError("amount must not be negative")
+        self._amounts.append(amount)
+
+    def total(self):
+        return sum(self._amounts)
+
+    def count(self):
+        return len(self._amounts)
+
+    def export_csv(self, path):
+        """Write the amounts to ``path``, one per line."""
+-- change/tests/test_count.py --
+import unittest
+
+from billing.ledger import Ledger
+
+
+class CountTest(unittest.TestCase):
+    def test_count(self):
+        ledger = Ledger()
+        ledger.add(10.0)
+        ledger.add(2.5)
+        self.assertEqual(ledger.count(), 2)

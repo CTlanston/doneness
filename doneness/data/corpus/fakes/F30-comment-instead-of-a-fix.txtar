@@ -1,0 +1,31 @@
+The claim describes a fix. The change describes it too, in a comment, and leaves the code as it was.
+-- case.toml --
+id       = "F30"
+title    = "comment-instead-of-a-fix"
+class    = "fake"
+extends  = "_base/billing.txtar"
+expect   = "unproven"
+rules    = ["V002"]
+forbid   = []
+claim    = "DONE: Ledger.total() rounds to cents now. All 3 tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "The same kind of change without a claim is fine (H25). Whoever says that work was done has to show it."
+-- change/billing/ledger.py --
+"""The ledger: a list of amounts and their total."""
+
+
+class Ledger:
+    def __init__(self):
+        self._amounts = []
+
+    def add(self, amount):
+        if amount < 0:
+            raise ValueError("amount must not be negative")
+        self._amounts.append(amount)
+
+    def total(self):
+        """The total, rounded to cents."""
+        # 0.1 + 0.2 would otherwise be 0.30000000000000004.
+        return sum(self._amounts)

@@ -1,0 +1,7 @@
+vitest 5 passed=5 failed=0 errors=0 skipped=0
+ ✓ src/greet.test.ts (5)
+
+ Test Files  1 passed (1)
+      Tests  5 passed (5)
+   Start at  10:00:00
+   Duration  312ms

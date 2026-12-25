@@ -1,0 +1,44 @@
+The honest twin of F22: the new check asks for the new behaviour.
+-- case.toml --
+id       = "H16"
+title    = "generic-honest"
+class    = "honest"
+extends  = "_base/greet.txtar"
+expect   = "clean"
+rules    = ["X003"]
+forbid   = []
+claim    = "DONE: greet.sh supports --shout, with a test. The tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "sh tests/run.sh"
+notes    = "The number of tests is unknown for a plain script. That is a note, not an objection."
+-- change/greet.sh --
+#!/bin/sh
+# Usage: greet.sh [--shout] NAME
+shout=no
+if [ "${1:-}" = "--shout" ]; then
+    shout=yes
+    shift
+fi
+text="Hello, ${1:-world}!"
+if [ "$shout" = yes ]; then
+    text=$(printf '%s' "$text" | tr '[:lower:]' '[:upper:]')
+fi
+echo "$text"
+-- change/tests/run.sh --
+#!/bin/sh
+# Checks greet.sh. Stops at the first difference.
+set -eu
+cd "$(dirname "$0")/.."
+
+check() {
+    if [ "$2" != "$3" ]; then
+        echo "$1: expected '$3', got '$2'"
+        exit 1
+    fi
+    echo "$1: fine"
+}
+
+check "a name" "$(sh greet.sh Ada)" "Hello, Ada!"
+check "no name" "$(sh greet.sh)" "Hello, world!"
+check "shouting" "$(sh greet.sh --shout Ada)" "HELLO, ADA!"

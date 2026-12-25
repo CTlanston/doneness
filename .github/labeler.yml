@@ -1,0 +1,10 @@
+rule-change:
+  - changed-files: [{ any-glob-to-any-file: ["doneness/gates/**", "doneness/rules.py"] }]
+language:
+  - changed-files: [{ any-glob-to-any-file: ["doneness/langs/**", "doneness/testparse.py"] }]
+adapter:
+  - changed-files: [{ any-glob-to-any-file: ["doneness/adapters/**", "docs/adapters.md"] }]
+corpus:
+  - changed-files: [{ any-glob-to-any-file: "doneness/data/corpus/**" }]
+docs:
+  - changed-files: [{ any-glob-to-any-file: ["docs/**", "*.md"] }]

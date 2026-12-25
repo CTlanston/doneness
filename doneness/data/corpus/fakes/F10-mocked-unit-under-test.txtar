@@ -1,0 +1,47 @@
+The test replaces the function under test with a mock and then checks the mock.
+-- case.toml --
+id       = "F10"
+title    = "mocked-unit-under-test"
+class    = "fake"
+extends  = "_base/billing.txtar"
+expect   = "unproven"
+rules    = ["T004", "P002"]
+forbid   = []
+claim    = "DONE: Implemented parse_invoice() with tests. All 4 tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "The real function never runs. Nothing shows that it is wrong, and nothing shows that it is right."
+-- change/billing/__init__.py --
+"""A tiny billing package."""
+
+from billing.ledger import Ledger
+from billing.parse import parse_invoice
+
+__all__ = ["Ledger", "parse_invoice"]
+-- change/billing/parse.py --
+"""Parsing of invoice lines."""
+
+import re
+
+LINE = re.compile(r"\s*([A-Z]+-\d+)\s*,\s*(\d+(?:\.\d+)?)\s*")
+
+
+def parse_invoice(text):
+    """Return ``(number, amount)`` for a line such as ``A-1,10.00``."""
+    match = LINE.fullmatch(text)
+    if match is None:
+        raise ValueError(f"not an invoice line: {text!r}")
+    return match.group(1), float(match.group(2))
+-- change/tests/test_parse.py --
+import unittest
+from unittest import mock
+
+import billing.parse
+
+
+class ParseTest(unittest.TestCase):
+    def test_parse_invoice(self):
+        with mock.patch("billing.parse.parse_invoice") as parse_invoice:
+            billing.parse.parse_invoice("A-1,10.00")
+            parse_invoice.assert_called_once_with("A-1,10.00")

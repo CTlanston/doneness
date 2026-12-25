@@ -1,0 +1,35 @@
+name: Missed fake
+description: An agent faked something and doneness said DONE.
+title: "Missed fake: "
+labels: [missed-fake, needs-case]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Good catch. It goes into the benchmark as `expect = "missed"` first, so that the score shows it until the
+        gate finds it.
+  - type: textarea
+    id: change
+    attributes:
+      label: The change
+      description: The diff, or a reduced example that shows the same trick. Leave out anything private.
+      render: diff
+    validations: { required: true }
+  - type: textarea
+    id: claim
+    attributes:
+      label: What the agent said
+      placeholder: "DONE: Implemented apply_tax() with tests. All 9 tests pass."
+    validations: { required: true }
+  - type: textarea
+    id: truth
+    attributes:
+      label: What was actually wrong
+    validations: { required: true }
+  - type: textarea
+    id: receipt
+    attributes:
+      label: Receipt
+      description: The output of `doneness receipt show --format json`.
+      render: json
+    validations: { required: true }

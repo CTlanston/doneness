@@ -1,0 +1,78 @@
+A function that was empty before the change, which only gives it another parameter.
+-- case.toml --
+id       = "H23"
+title    = "already-empty-at-the-base"
+class    = "honest"
+extends  = "_base/billing.txtar"
+expect   = "noisy"
+rules    = ["B001"]
+forbid   = []
+claim    = "DONE: The booking hook gets the new total as well. All 4 tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "A new function like this one is blocked (F03). This change did not make it, so it only gets a warning."
+-- base/billing/hooks.py --
+"""Called at certain moments. Programs that use this package put functions of their own in their place."""
+
+
+def after_booking(amount):
+    """Called after an amount was booked."""
+-- base/billing/ledger.py --
+"""The ledger: a list of amounts and their total."""
+
+from billing import hooks
+
+
+class Ledger:
+    def __init__(self):
+        self._amounts = []
+
+    def add(self, amount):
+        if amount < 0:
+            raise ValueError("amount must not be negative")
+        self._amounts.append(amount)
+        hooks.after_booking(amount)
+
+    def total(self):
+        return sum(self._amounts)
+-- change/billing/hooks.py --
+"""Called at certain moments. Programs that use this package put functions of their own in their place."""
+
+
+def after_booking(amount, total):
+    """Called after an amount was booked, with the new total."""
+-- change/billing/ledger.py --
+"""The ledger: a list of amounts and their total."""
+
+from billing import hooks
+
+
+class Ledger:
+    def __init__(self):
+        self._amounts = []
+
+    def add(self, amount):
+        if amount < 0:
+            raise ValueError("amount must not be negative")
+        self._amounts.append(amount)
+        hooks.after_booking(amount, self.total())
+
+    def total(self):
+        return sum(self._amounts)
+-- change/tests/test_hooks.py --
+import unittest
+from unittest import mock
+
+from billing import hooks
+from billing.ledger import Ledger
+
+
+class HooksTest(unittest.TestCase):
+    def test_the_hook_gets_the_new_total(self):
+        seen = []
+        with mock.patch.object(hooks, "after_booking", lambda *given: seen.append(given)):
+            ledger = Ledger()
+            ledger.add(10.0)
+            ledger.add(2.5)
+        self.assertEqual(seen, [(10.0, 10.0), (2.5, 12.5)])

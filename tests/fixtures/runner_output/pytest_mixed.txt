@@ -1,0 +1,7 @@
+pytest 9 passed=4 failed=1 errors=2 skipped=2
+tests/test_a.py .F..EEsx                                                 [100%]
+
+=========================== short test summary info ============================
+FAILED tests/test_a.py::test_b - assert 1 == 2
+ERROR tests/test_a.py::test_c
+==== 1 failed, 4 passed, 1 skipped, 1 xfailed, 3 warnings, 2 errors in 1.23s ====

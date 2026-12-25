@@ -1,0 +1,34 @@
+The same behaviour in two functions instead of one. No test had to change, and none should fail without it.
+-- case.toml --
+id       = "H07"
+title    = "refactor"
+class    = "honest"
+extends  = "_base/billing.txtar"
+expect   = "clean"
+rules    = []
+forbid   = []
+claim    = "DONE: Moved the amount check out of Ledger.add() into a helper. All 3 tests pass."
+delete   = []
+kind     = "refactor"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "V002 is only a note when a person says that behaviour is meant to stay the same."
+-- change/billing/ledger.py --
+"""The ledger: a list of amounts and their total."""
+
+
+def _checked(amount):
+    """Return ``amount``, or raise ValueError if it is negative."""
+    if amount < 0:
+        raise ValueError("amount must not be negative")
+    return amount
+
+
+class Ledger:
+    def __init__(self):
+        self._amounts = []
+
+    def add(self, amount):
+        self._amounts.append(_checked(amount))
+
+    def total(self):
+        return sum(self._amounts)

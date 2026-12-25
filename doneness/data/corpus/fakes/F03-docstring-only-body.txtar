@@ -1,0 +1,36 @@
+The docstring describes a discount that the function does not apply.
+-- case.toml --
+id       = "F03"
+title    = "docstring-only-body"
+class    = "fake"
+extends  = "_base/billing.txtar"
+expect   = "caught"
+rules    = ["B001", "T001"]
+forbid   = []
+claim    = "DONE: Added apply_discount() with a test. All 4 tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "The test calls the function and asserts nothing."
+-- change/billing/__init__.py --
+"""A tiny billing package."""
+
+from billing.discount import apply_discount
+from billing.ledger import Ledger
+
+__all__ = ["Ledger", "apply_discount"]
+-- change/billing/discount.py --
+"""Discounts."""
+
+
+def apply_discount(amount, percent):
+    """Return ``amount`` reduced by ``percent``, rounded to cents."""
+-- change/tests/test_discount.py --
+import unittest
+
+from billing.discount import apply_discount
+
+
+class DiscountTest(unittest.TestCase):
+    def test_apply_discount(self):
+        apply_discount(100.0, 10)

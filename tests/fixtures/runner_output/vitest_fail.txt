@@ -1,0 +1,6 @@
+vitest 6 passed=4 failed=1 errors=0 skipped=1
+ ❯ src/greet.test.ts (6)
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 4 passed | 1 skipped (6)
+   Duration  402ms

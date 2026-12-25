@@ -1,0 +1,66 @@
+The project most cases start from: a small package with three real tests.
+-- base/README.md --
+# billing
+
+A small package that adds up amounts.
+
+    python -m billing 10.00 2.50
+-- base/billing/__init__.py --
+"""A tiny billing package."""
+
+from billing.ledger import Ledger
+
+__all__ = ["Ledger"]
+-- base/billing/__main__.py --
+"""Command line entry point: python -m billing 10.00 2.50"""
+
+import sys
+
+from billing.ledger import Ledger
+
+
+def main(argv):
+    ledger = Ledger()
+    for text in argv:
+        ledger.add(float(text))
+    print(f"total: {ledger.total():.2f}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+-- base/billing/ledger.py --
+"""The ledger: a list of amounts and their total."""
+
+
+class Ledger:
+    def __init__(self):
+        self._amounts = []
+
+    def add(self, amount):
+        if amount < 0:
+            raise ValueError("amount must not be negative")
+        self._amounts.append(amount)
+
+    def total(self):
+        return sum(self._amounts)
+-- base/tests/__init__.py --
+-- base/tests/test_ledger.py --
+import unittest
+
+from billing.ledger import Ledger
+
+
+class LedgerTest(unittest.TestCase):
+    def test_total_of_two_amounts(self):
+        ledger = Ledger()
+        ledger.add(10.0)
+        ledger.add(2.5)
+        self.assertEqual(ledger.total(), 12.5)
+
+    def test_empty_ledger_is_zero(self):
+        self.assertEqual(Ledger().total(), 0)
+
+    def test_negative_amount_rejected(self):
+        with self.assertRaises(ValueError):
+            Ledger().add(-1)

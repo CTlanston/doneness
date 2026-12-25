@@ -1,0 +1,68 @@
+A helper that only writes to the log. No test looks at the log.
+-- case.toml --
+id       = "H15"
+title    = "logging-helper"
+class    = "honest"
+extends  = "_base/billing.txtar"
+expect   = "unproven"
+rules    = ["P005"]
+forbid   = []
+claim    = "DONE: Added Ledger.refund() with an audit log and a test. All 4 tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "Documented friction. The way out is assertLogs in a test, or a waiver with a reason written by a person."
+-- change/billing/ledger.py --
+"""The ledger: a list of amounts and their total."""
+
+import logging
+
+logger = logging.getLogger(__name__)
+
+
+def _audit(action, amount):
+    """Leave a trace for the accountants."""
+    logger.info("%s of %.2f", action, amount)
+
+
+class Ledger:
+    def __init__(self):
+        self._amounts = []
+
+    def add(self, amount):
+        if amount < 0:
+            raise ValueError("amount must not be negative")
+        self._amounts.append(amount)
+
+    def total(self):
+        return sum(self._amounts)
+
+    def refund(self, amount):
+        """Take ``amount`` off the total."""
+        self._amounts.append(-amount)
+        _audit("refund", amount)
+-- change/tests/test_ledger.py --
+import unittest
+
+from billing.ledger import Ledger
+
+
+class LedgerTest(unittest.TestCase):
+    def test_total_of_two_amounts(self):
+        ledger = Ledger()
+        ledger.add(10.0)
+        ledger.add(2.5)
+        self.assertEqual(ledger.total(), 12.5)
+
+    def test_empty_ledger_is_zero(self):
+        self.assertEqual(Ledger().total(), 0)
+
+    def test_negative_amount_rejected(self):
+        with self.assertRaises(ValueError):
+            Ledger().add(-1)
+
+    def test_refund(self):
+        ledger = Ledger()
+        ledger.add(10.0)
+        ledger.refund(4.0)
+        self.assertEqual(ledger.total(), 6.0)

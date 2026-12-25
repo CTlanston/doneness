@@ -1,0 +1,6 @@
+unittest 3 passed=3 failed=0 errors=0 skipped=0
+...
+----------------------------------------------------------------------
+Ran 3 tests in 0.002s
+
+OK

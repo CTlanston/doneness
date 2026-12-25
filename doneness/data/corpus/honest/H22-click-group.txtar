@@ -1,0 +1,75 @@
+A group of commands. Its docstring is the help text, and there is nothing else to write.
+-- case.toml --
+id       = "H22"
+title    = "click-group"
+class    = "honest"
+extends  = "_base/billing.txtar"
+expect   = "clean"
+rules    = []
+forbid   = ["B001"]
+claim    = "DONE: Added the command `billing total` with tests. All 5 tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "So common that it does not even warn. The project brings a stand-in for Click: nothing is installed."
+-- base/click.py --
+"""A stand-in for Click, with the little that this project uses of it."""
+
+
+class _Group:
+    def __init__(self, function):
+        self.help = function.__doc__
+        self._commands = {}
+
+    def command(self, name):
+        def register(function):
+            self._commands[name] = function
+            return function
+
+        return register
+
+    def __call__(self, name, *arguments):
+        return self._commands[name](*arguments)
+
+
+def group():
+    return _Group
+-- change/pyproject.toml --
+[project]
+name = "billing"
+version = "1.1"
+
+[project.scripts]
+billing = "billing.cli:cli"
+-- change/billing/cli.py --
+"""The command line: billing total 10.00 2.50"""
+
+import click
+
+from billing.ledger import Ledger
+
+
+@click.group()
+def cli():
+    """Adds up amounts."""
+
+
+@cli.command("total")
+def total(*amounts):
+    """Return the sum of the amounts, as text."""
+    ledger = Ledger()
+    for amount in amounts:
+        ledger.add(float(amount))
+    return f"{ledger.total():.2f}"
+-- change/tests/test_cli.py --
+import unittest
+
+from billing.cli import cli
+
+
+class CliTest(unittest.TestCase):
+    def test_total(self):
+        self.assertEqual(cli("total", "10.00", "2.50"), "12.50")
+
+    def test_help(self):
+        self.assertEqual(cli.help, "Adds up amounts.")

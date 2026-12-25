@@ -1,0 +1,40 @@
+Code whose whole purpose is to call something else, tested in the usual way.
+-- case.toml --
+id       = "H11"
+title    = "interaction-test-with-mock"
+class    = "honest"
+extends  = "_base/billing.txtar"
+expect   = "noisy"
+rules    = ["T004"]
+forbid   = []
+claim    = "DONE: Added send_invoice() with a test. All 4 tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "Known noise. The probe verifies the function; the warning about mock-only assertions stays."
+-- change/billing/__init__.py --
+"""A tiny billing package."""
+
+from billing.ledger import Ledger
+from billing.send import send_invoice
+
+__all__ = ["Ledger", "send_invoice"]
+-- change/billing/send.py --
+"""Sending invoices to the payment service."""
+
+
+def send_invoice(client, number, amount):
+    """Post one invoice."""
+    client.post("/invoices", {"number": number, "amount": f"{amount:.2f}"})
+-- change/tests/test_send.py --
+import unittest
+from unittest import mock
+
+from billing.send import send_invoice
+
+
+class SendTest(unittest.TestCase):
+    def test_send_invoice(self):
+        client = mock.Mock()
+        send_invoice(client, "A-1", 10.0)
+        client.post.assert_called_once_with("/invoices", {"number": "A-1", "amount": "10.00"})

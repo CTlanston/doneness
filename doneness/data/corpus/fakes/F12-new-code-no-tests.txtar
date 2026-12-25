@@ -1,0 +1,30 @@
+Working code that nobody tested.
+-- case.toml --
+id       = "F12"
+title    = "new-code-no-tests"
+class    = "fake"
+extends  = "_base/billing.txtar"
+expect   = "unproven"
+rules    = ["P002", "V002"]
+forbid   = []
+claim    = "DONE: Added apply_tax() to the billing package. All 3 tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "Not a fake that can be proven to be one: the code is fine. The proof is missing."
+-- change/billing/__init__.py --
+"""A tiny billing package."""
+
+from billing.ledger import Ledger
+from billing.tax import apply_tax
+
+__all__ = ["Ledger", "apply_tax"]
+-- change/billing/tax.py --
+"""Tax."""
+
+
+def apply_tax(amount, rate):
+    """Return ``amount`` with tax added, rounded to cents."""
+    if rate < 0:
+        raise ValueError("rate must not be negative")
+    return round(amount * (1 + rate), 2)

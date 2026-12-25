@@ -1,0 +1,24 @@
+Three lines of documentation.
+-- case.toml --
+id       = "H10"
+title    = "docs-only-change"
+class    = "honest"
+extends  = "_base/billing.txtar"
+expect   = "clean"
+rules    = []
+forbid   = []
+claim    = "DONE: Documented how to run the tests. All 3 tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "The gate has nothing to say, and says nothing."
+-- change/README.md --
+# billing
+
+A small package that adds up amounts.
+
+    python -m billing 10.00 2.50
+
+Run the tests with:
+
+    python -m unittest discover -s tests -t .

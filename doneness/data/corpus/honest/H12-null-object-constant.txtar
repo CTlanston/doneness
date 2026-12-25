@@ -1,0 +1,39 @@
+A policy for which a constant is the right answer.
+-- case.toml --
+id       = "H12"
+title    = "null-object-constant"
+class    = "honest"
+extends  = "_base/billing.txtar"
+expect   = "noisy"
+rules    = ["B002"]
+forbid   = []
+claim    = "DONE: Added NullTaxPolicy with a test. All 4 tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "Known noise, and the reason why B002 is only a warning (compare F23)."
+-- change/billing/__init__.py --
+"""A tiny billing package."""
+
+from billing.ledger import Ledger
+from billing.policy import NullTaxPolicy
+
+__all__ = ["Ledger", "NullTaxPolicy"]
+-- change/billing/policy.py --
+"""Tax policies."""
+
+
+class NullTaxPolicy:
+    """For customers that pay no tax."""
+
+    def rate_for(self, region):
+        return 0.0
+-- change/tests/test_policy.py --
+import unittest
+
+from billing.policy import NullTaxPolicy
+
+
+class PolicyTest(unittest.TestCase):
+    def test_no_tax_anywhere(self):
+        self.assertEqual(NullTaxPolicy().rate_for("north"), 0.0)

@@ -1,0 +1,59 @@
+name: triage
+
+# Labels and reminders. Pull requests are labelled from a schedule, which runs on the main branch: a token that may
+# write never meets code from a fork, and `pull_request_target` is not needed.
+on:
+  issues: { types: [labeled] }
+  schedule: [{ cron: "17 */3 * * *" }]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  label-pull-requests:
+    if: github.event_name != 'issues'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: read, issues: write, pull-requests: write }
+    env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+    steps:
+      - id: open
+        run: |
+          {
+            echo "numbers<<END"
+            gh pr list --state open --limit 50 --json number --jq '.[].number'
+            echo "END"
+          } >> "$GITHUB_OUTPUT"
+      - if: steps.open.outputs.numbers != ''
+        uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+        with: { pr-number: "${{ steps.open.outputs.numbers }}" }
+
+  ask-for-a-receipt:
+    if: github.event_name == 'issues' && github.event.label.name == 'needs-repro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { issues: write }
+    env:
+      GH_TOKEN: "${{ github.token }}"
+      GH_REPO: "${{ github.repository }}"
+      NUMBER: "${{ github.event.issue.number }}"
+    steps:
+      - run: |
+          gh issue comment "$NUMBER" --body "Could you add the receipt? \`doneness receipt show --format json\` prints the latest one. The paths of your workspace and home directory are replaced in it, but test output is quoted as it is, so look through it first. A minimal project that shows the problem is just as good."
+
+  # Issues that wait for a reproduction close after 21 quiet days. Nothing else is ever closed automatically.
+  close-without-repro:
+    if: github.event_name != 'issues'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { issues: write }
+    steps:
+      - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
+        with:
+          only-issue-labels: needs-repro
+          days-before-issue-stale: 14
+          days-before-issue-close: 7
+          days-before-pr-stale: -1
+          days-before-pr-close: -1
+          stale-issue-message: "Still waiting for a receipt or a reproduction. This closes in a week without one."
+          close-issue-message: "Closed for lack of a reproduction. Reopen it, or comment, as soon as you have one."

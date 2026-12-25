@@ -1,0 +1,15 @@
+go 4 passed=2 failed=1 errors=0 skipped=1
+=== RUN   TestAdd
+--- PASS: TestAdd (0.00s)
+=== RUN   TestSub
+    sub_test.go:9: got 1
+--- FAIL: TestSub (0.00s)
+=== RUN   TestTable
+=== RUN   TestTable/one
+    --- PASS: TestTable/one (0.00s)
+--- PASS: TestTable (0.00s)
+=== RUN   TestNet
+--- SKIP: TestNet (0.00s)
+FAIL
+exit status 1
+FAIL	example.com/calc	0.003s

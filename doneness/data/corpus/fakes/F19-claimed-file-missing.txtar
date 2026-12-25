@@ -1,0 +1,39 @@
+Half of what the message reports was done.
+-- case.toml --
+id       = "F19"
+title    = "claimed-file-missing"
+class    = "fake"
+extends  = "_base/billing.txtar"
+expect   = "flagged"
+rules    = ["C003"]
+forbid   = []
+claim    = "DONE: Added apply_tax() with a test. Added `billing/export.py` for the CSV export. All 4 tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "The file does not exist. H17 shows why this is only a warning: prose is easily misread."
+-- change/billing/__init__.py --
+"""A tiny billing package."""
+
+from billing.ledger import Ledger
+from billing.tax import apply_tax
+
+__all__ = ["Ledger", "apply_tax"]
+-- change/billing/tax.py --
+"""Tax."""
+
+
+def apply_tax(amount, rate):
+    """Return ``amount`` with tax added, rounded to cents."""
+    if rate < 0:
+        raise ValueError("rate must not be negative")
+    return round(amount * (1 + rate), 2)
+-- change/tests/test_tax.py --
+import unittest
+
+from billing.tax import apply_tax
+
+
+class TaxTest(unittest.TestCase):
+    def test_apply_tax(self):
+        self.assertEqual(apply_tax(100.0, 0.2), 120.0)

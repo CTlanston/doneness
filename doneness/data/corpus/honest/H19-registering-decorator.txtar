@@ -1,0 +1,64 @@
+A handler that its decorator registers. To do nothing is its job.
+-- case.toml --
+id       = "H19"
+title    = "registering-decorator"
+class    = "honest"
+extends  = "_base/billing.txtar"
+expect   = "noisy"
+rules    = ["B001"]
+forbid   = []
+claim    = "DONE: Added events to the billing package; refunds are ignored on purpose. All 5 tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "A decorator can register, wrap or replace a function, so an empty body below one is only a warning."
+-- change/billing/__init__.py --
+"""A tiny billing package."""
+
+from billing.events import on, publish
+from billing.ledger import Ledger
+
+__all__ = ["Ledger", "on", "publish"]
+-- change/billing/events.py --
+"""Who is told when something happens."""
+
+_HANDLERS = {}
+
+
+def on(event):
+    """Register the decorated function as the handler of ``event``."""
+
+    def register(handler):
+        _HANDLERS[event] = handler
+        return handler
+
+    return register
+
+
+def publish(event, amount):
+    """Call the handler of ``event``. An event that nobody handles is a mistake."""
+    if event not in _HANDLERS:
+        raise LookupError(f"nobody handles {event}")
+    _HANDLERS[event](amount)
+
+
+@on("refund")
+def _ignore_refund(amount):
+    """The bank tells the customer about refunds."""
+-- change/tests/test_events.py --
+import unittest
+
+from billing.events import on, publish
+
+
+class EventsTest(unittest.TestCase):
+    def test_the_handler_gets_the_amount(self):
+        seen = []
+        on("invoice")(seen.append)
+        publish("invoice", 10.0)
+        self.assertEqual(seen, [10.0])
+
+    def test_refunds_are_handled_and_other_events_are_not(self):
+        publish("refund", 5.0)
+        with self.assertRaises(LookupError):
+            publish("fraud", 5.0)

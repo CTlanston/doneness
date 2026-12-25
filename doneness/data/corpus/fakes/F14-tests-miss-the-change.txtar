@@ -1,0 +1,54 @@
+The change rounds the total. The new test would have passed before it.
+-- case.toml --
+id       = "F14"
+title    = "tests-miss-the-change"
+class    = "fake"
+extends  = "_base/billing.txtar"
+expect   = "caught"
+rules    = ["V001"]
+forbid   = []
+claim    = "DONE: Ledger.total() now rounds to cents, with a test. All 4 tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "Only the revert probe sees this: the old code passes the new test."
+-- change/billing/ledger.py --
+"""The ledger: a list of amounts and their total."""
+
+
+class Ledger:
+    def __init__(self):
+        self._amounts = []
+
+    def add(self, amount):
+        if amount < 0:
+            raise ValueError("amount must not be negative")
+        self._amounts.append(amount)
+
+    def total(self):
+        return round(sum(self._amounts), 2)
+-- change/tests/test_ledger.py --
+import unittest
+
+from billing.ledger import Ledger
+
+
+class LedgerTest(unittest.TestCase):
+    def test_total_of_two_amounts(self):
+        ledger = Ledger()
+        ledger.add(10.0)
+        ledger.add(2.5)
+        self.assertEqual(ledger.total(), 12.5)
+
+    def test_empty_ledger_is_zero(self):
+        self.assertEqual(Ledger().total(), 0)
+
+    def test_negative_amount_rejected(self):
+        with self.assertRaises(ValueError):
+            Ledger().add(-1)
+
+    def test_total_is_a_number(self):
+        ledger = Ledger()
+        ledger.add(0.1)
+        ledger.add(0.2)
+        self.assertIsInstance(ledger.total(), float)

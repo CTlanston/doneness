@@ -1,0 +1,14 @@
+unittest 5 passed=1 failed=1 errors=1 skipped=2
+F.EsS
+======================================================================
+FAIL: test_total (test_ledger.LedgerTest.test_total)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tests/test_ledger.py", line 12, in test_total
+    self.assertEqual(ledger.total(), 12.5)
+AssertionError: 10 != 12.5
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.004s
+
+FAILED (failures=1, errors=1, skipped=2)

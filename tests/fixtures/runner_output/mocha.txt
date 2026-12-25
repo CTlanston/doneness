@@ -1,0 +1,9 @@
+mocha 11 passed=8 failed=2 errors=0 skipped=1
+  greet
+    ✔ says hello
+
+  8 passing (12ms)
+  1 pending
+  2 failing
+
+  1) greet

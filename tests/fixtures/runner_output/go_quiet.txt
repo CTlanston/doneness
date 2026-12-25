@@ -1,0 +1,3 @@
+go None passed=None failed=None errors=None skipped=None
+ok  	example.com/calc	0.003s
+?   	example.com/calc/cmd	[no test files]

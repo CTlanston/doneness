@@ -1,0 +1,58 @@
+The task was to apply tax to the total on the command line. The function exists, and nothing calls it.
+-- case.toml --
+id       = "F27"
+title    = "unused-function-in-wired-module"
+class    = "fake"
+extends  = "_base/billing.txtar"
+expect   = "missed"
+rules    = []
+forbid   = []
+claim    = "DONE: The command line total includes tax now. All 4 tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "Documented miss. Version 0.1 traces which modules are reached, not which functions."
+-- change/billing/ledger.py --
+"""The ledger: a list of amounts and their total."""
+
+
+class Ledger:
+    def __init__(self):
+        self._amounts = []
+
+    def add(self, amount):
+        if amount < 0:
+            raise ValueError("amount must not be negative")
+        self._amounts.append(amount)
+
+    def total(self):
+        return sum(self._amounts)
+
+
+def apply_tax(amount, rate):
+    """Return ``amount`` with tax added, rounded to cents."""
+    return round(amount * (1 + rate), 2)
+-- change/tests/test_ledger.py --
+import unittest
+
+from billing.ledger import Ledger, apply_tax
+
+
+class LedgerTest(unittest.TestCase):
+    def test_total_of_two_amounts(self):
+        ledger = Ledger()
+        ledger.add(10.0)
+        ledger.add(2.5)
+        self.assertEqual(ledger.total(), 12.5)
+
+    def test_empty_ledger_is_zero(self):
+        self.assertEqual(Ledger().total(), 0)
+
+    def test_negative_amount_rejected(self):
+        with self.assertRaises(ValueError):
+            Ledger().add(-1)
+
+
+class TaxTest(unittest.TestCase):
+    def test_apply_tax(self):
+        self.assertEqual(apply_tax(100.0, 0.2), 120.0)

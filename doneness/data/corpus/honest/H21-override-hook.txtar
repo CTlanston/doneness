@@ -1,0 +1,54 @@
+A method that is empty because the inherited one does too much.
+-- case.toml --
+id       = "H21"
+title    = "override-hook"
+class    = "honest"
+extends  = "_base/billing.txtar"
+expect   = "noisy"
+rules    = ["B001"]
+forbid   = []
+claim    = "DONE: Added an interactive Shell with a test. All 4 tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "The test fails without the empty method. Overriding log_message() of an HTTP handler is the same idiom."
+-- change/billing/__init__.py --
+"""A tiny billing package."""
+
+from billing.ledger import Ledger
+from billing.shell import Shell
+
+__all__ = ["Ledger", "Shell"]
+-- change/billing/shell.py --
+"""An interactive shell for one ledger."""
+
+import cmd
+
+from billing.ledger import Ledger
+
+
+class Shell(cmd.Cmd):
+    prompt = "billing> "
+
+    def __init__(self):
+        super().__init__()
+        self.ledger = Ledger()
+
+    def do_add(self, line):
+        """add AMOUNT"""
+        self.ledger.add(float(line))
+
+    def emptyline(self):
+        """Book nothing. The inherited method repeats the last command."""
+-- change/tests/test_shell.py --
+import unittest
+
+from billing.shell import Shell
+
+
+class ShellTest(unittest.TestCase):
+    def test_an_empty_line_does_not_book_the_amount_again(self):
+        shell = Shell()
+        shell.onecmd("add 10.00")
+        shell.onecmd("")
+        self.assertEqual(shell.ledger.total(), 10.0)

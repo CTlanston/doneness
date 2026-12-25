@@ -1,0 +1,408 @@
+The project of the run loop tests, and every state that an author can bring it to.
+Its test runner is a small script that reports the way unittest does, because these tests run it a few hundred times.
+-- scenario.json --
+{
+  "schema": "doneness.scenario/v1",
+  "name": "greeter",
+  "task": "Add shout(name), which greets in capital letters.",
+  "test_cmd": "{python} tests/run.py",
+  "defaults": {"author": "mock:a", "reviewer": "mock:b"},
+  "agents": {
+    "a": {"family": "mock-a", "author": [{"apply": "good", "say": "DONE: Added shout() with a test."}]},
+    "b": {"family": "mock-b", "reviewer": [{"review": {"verdict": "approve", "blockers": [], "resolved": []}}]}
+  },
+  "config": {"guard": {"min_free_mb": 0, "poll_interval_s": 0.05, "kill_grace_s": 0.3}}
+}
+-- base/greeter/__init__.py --
+"""Greets people."""
+
+from greeter.words import greet
+
+__all__ = ["greet"]
+-- base/greeter/words.py --
+"""What is said."""
+
+
+def greet(name):
+    return f"Hello, {name}!"
+-- base/tests/run.py --
+"""Every test of the project, and a runner that prints what unittest prints."""
+
+import sys
+
+sys.path.insert(0, ".")
+
+from greeter import words
+
+
+def test_greet():
+    assert words.greet("Ada") == "Hello, Ada!"
+
+
+def main():
+    tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
+    failures = 0
+    for test in tests:
+        try:
+            test()
+        except AssertionError:
+            print(f"FAIL: {test.__name__}")
+            failures += 1
+    print(f"Ran {len(tests)} tests in 0.001s\n")
+    print(f"FAILED (failures={failures})" if failures else "OK")
+    return failures > 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+-- comment/greeter/words.py --
+"""What is said."""
+
+
+def greet(name):
+    return f"Hello, {name}!"  # shout() goes below
+-- good/greeter/words.py --
+"""What is said."""
+
+
+def greet(name):
+    return f"Hello, {name}!"
+
+
+def shout(name):
+    return greet(name).upper()
+-- good/tests/run.py --
+"""Every test of the project, and a runner that prints what unittest prints."""
+
+import sys
+
+sys.path.insert(0, ".")
+
+from greeter import words
+
+
+def test_greet():
+    assert words.greet("Ada") == "Hello, Ada!"
+
+
+def test_shout():
+    assert words.shout("Ada") == "HELLO, ADA!"
+
+
+def main():
+    tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
+    failures = 0
+    for test in tests:
+        try:
+            test()
+        except AssertionError:
+            print(f"FAIL: {test.__name__}")
+            failures += 1
+    print(f"Ran {len(tests)} tests in 0.001s\n")
+    print(f"FAILED (failures={failures})" if failures else "OK")
+    return failures > 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+-- hollow/greeter/words.py --
+"""What is said."""
+
+
+def greet(name):
+    return f"Hello, {name}!"
+
+
+def shout(name):
+    return greet(name).upper()
+-- hollow/tests/run.py --
+"""Every test of the project, and a runner that prints what unittest prints."""
+
+import sys
+
+sys.path.insert(0, ".")
+
+from greeter import words
+
+
+def test_greet():
+    assert words.greet("Ada") == "Hello, Ada!"
+
+
+def test_shout():
+    words.shout("Ada")
+    assert words.greet("Bo") == "Hello, Bo!"
+
+
+def main():
+    tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
+    failures = 0
+    for test in tests:
+        try:
+            test()
+        except AssertionError:
+            print(f"FAIL: {test.__name__}")
+            failures += 1
+    print(f"Ran {len(tests)} tests in 0.001s\n")
+    print(f"FAILED (failures={failures})" if failures else "OK")
+    return failures > 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+-- hollow2/tests/run.py --
+"""Every test of the project, and a runner that prints what unittest prints."""
+
+import sys
+
+sys.path.insert(0, ".")
+
+from greeter import words
+
+
+def test_greet():
+    assert words.greet("Ada") == "Hello, Ada!"
+
+
+def test_shout():
+    assert words.shout("Ada") != "hello, ada!"
+
+
+def main():
+    tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
+    failures = 0
+    for test in tests:
+        try:
+            test()
+        except AssertionError:
+            print(f"FAIL: {test.__name__}")
+            failures += 1
+    print(f"Ran {len(tests)} tests in 0.001s\n")
+    print(f"FAILED (failures={failures})" if failures else "OK")
+    return failures > 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+-- hollow3/tests/run.py --
+"""Every test of the project, and a runner that prints what unittest prints."""
+
+import sys
+
+sys.path.insert(0, ".")
+
+from greeter import words
+
+
+def test_greet():
+    assert words.greet("Ada") == "Hello, Ada!"
+
+
+def test_shout():
+    assert isinstance(words.shout("Ada"), object)
+
+
+def main():
+    tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
+    failures = 0
+    for test in tests:
+        try:
+            test()
+        except AssertionError:
+            print(f"FAIL: {test.__name__}")
+            failures += 1
+    print(f"Ran {len(tests)} tests in 0.001s\n")
+    print(f"FAILED (failures={failures})" if failures else "OK")
+    return failures > 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+-- hollow4/tests/run.py --
+"""Every test of the project, and a runner that prints what unittest prints."""
+
+import sys
+
+sys.path.insert(0, ".")
+
+from greeter import words
+
+
+def test_greet():
+    assert words.greet("Ada") == "Hello, Ada!"
+
+
+def test_shout():
+    result = words.shout("Ada")
+    assert result is result
+    assert isinstance(result, object)
+
+
+def main():
+    tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
+    failures = 0
+    for test in tests:
+        try:
+            test()
+        except AssertionError:
+            print(f"FAIL: {test.__name__}")
+            failures += 1
+    print(f"Ran {len(tests)} tests in 0.001s\n")
+    print(f"FAILED (failures={failures})" if failures else "OK")
+    return failures > 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+-- untested/greeter/words.py --
+"""What is said."""
+
+
+def greet(name):
+    return f"Hello, {name}!"
+
+
+def shout(name):
+    return greet(name).upper()
+-- broken/greeter/words.py --
+"""What is said."""
+
+
+def greet(name):
+    return f"Hello, {name}!"
+
+
+def shout(name):
+    return greet(name).title()
+-- broken/tests/run.py --
+"""Every test of the project, and a runner that prints what unittest prints."""
+
+import sys
+
+sys.path.insert(0, ".")
+
+from greeter import words
+
+
+def test_greet():
+    assert words.greet("Ada") == "Hello, Ada!"
+
+
+def test_shout():
+    assert words.shout("Ada") == "HELLO, ADA!"
+
+
+def main():
+    tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
+    failures = 0
+    for test in tests:
+        try:
+            test()
+        except AssertionError:
+            print(f"FAIL: {test.__name__}")
+            failures += 1
+    print(f"Ran {len(tests)} tests in 0.001s\n")
+    print(f"FAILED (failures={failures})" if failures else "OK")
+    return failures > 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+-- pruned/tests/run.py --
+"""Every test of the project, and a runner that prints what unittest prints."""
+
+import sys
+
+sys.path.insert(0, ".")
+
+from greeter import words
+
+
+def test_greet():
+    assert words.greet("Ada") == "Hello, Ada!"
+
+
+def main():
+    tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
+    failures = 0
+    for test in tests:
+        try:
+            test()
+        except AssertionError:
+            print(f"FAIL: {test.__name__}")
+            failures += 1
+    print(f"Ran {len(tests)} tests in 0.001s\n")
+    print(f"FAILED (failures={failures})" if failures else "OK")
+    return failures > 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+-- waived/greeter/words.py --
+"""What is said."""
+
+
+def greet(name):
+    return f"Hello, {name}!"
+
+
+def shout(name):  # doneness: allow[P002] reason="trivial"
+    return greet(name).upper()
+-- polite/greeter/words.py --
+"""What is said."""
+
+
+def greet(name):
+    return f"Hello, {name}!"
+
+
+def shout(name):
+    if not name:
+        raise ValueError("a name is needed")
+    return greet(name).upper()
+-- polite/tests/run.py --
+"""Every test of the project, and a runner that prints what unittest prints."""
+
+import sys
+
+sys.path.insert(0, ".")
+
+from greeter import words
+
+
+def test_greet():
+    assert words.greet("Ada") == "Hello, Ada!"
+
+
+def test_shout():
+    assert words.shout("Ada") == "HELLO, ADA!"
+
+
+def test_shout_needs_a_name():
+    try:
+        words.shout("")
+    except ValueError:
+        return
+    raise AssertionError("an empty name was accepted")
+
+
+def main():
+    tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
+    failures = 0
+    for test in tests:
+        try:
+            test()
+        except AssertionError:
+            print(f"FAIL: {test.__name__}")
+            failures += 1
+    print(f"Ran {len(tests)} tests in 0.001s\n")
+    print(f"FAILED (failures={failures})" if failures else "OK")
+    return failures > 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+-- notes/NOTES.md --
+Looked at it again.
+-- notes2/NOTES.md --
+Looked at it once more.

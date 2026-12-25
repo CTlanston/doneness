@@ -1,0 +1,3 @@
+go 0 passed=0 failed=0 errors=0 skipped=0
+?   	example.com/calc	[no test files]
+?   	example.com/calc/cmd	[no test files]

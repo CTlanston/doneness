@@ -1,0 +1,3 @@
+xctest 9 passed=9 failed=0 errors=0 skipped=0
+✔ Test greets() passed after 0.001 seconds.
+✔ Test run with 9 tests in 2 suites passed after 0.002 seconds.

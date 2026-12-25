@@ -1,0 +1,129 @@
+Two things go wrong that have nothing to do with code: the author's process eats memory until it is stopped, and
+the reviewer's hangs. Both are killed with everything they started, both get a second try, and the run completes.
+-- scenario.json --
+{
+  "schema": "doneness.scenario/v1",
+  "name": "guard",
+  "task": "Add apply_tax() to the billing package, with tests.",
+  "test_cmd": "{python} -m unittest discover -s tests -t .",
+  "defaults": {"author": "mock:a", "reviewer": "mock:b"},
+  "agents": {
+    "a": {
+      "family": "mock-a",
+      "author": [
+        {"hog_mb": 600},
+        {"apply": "a1", "say": "DONE: Implemented apply_tax() with tests. All 5 tests pass."}
+      ]
+    },
+    "b": {
+      "family": "mock-b",
+      "reviewer": [
+        {"hang": true},
+        {"review": {"verdict": "approve", "blockers": [], "resolved": []}}
+      ]
+    }
+  },
+  "config": {"guard": {"max_rss_mb": 200, "idle_timeout_s": 3, "step_timeout_s": 20,
+                       "kill_grace_s": 1, "poll_interval_s": 0.1, "min_free_mb": 0}},
+  "demo": {
+    "title": "a runaway and a hang, both contained",
+    "mode": "run",
+    "expect": {"state": "DONE", "rounds": 1, "swaps": 0, "guard_trips": 2}
+  }
+}
+-- base/README.md --
+# billing
+
+A small package that adds up amounts.
+
+    python -m billing 10.00 2.50
+-- base/billing/__init__.py --
+"""A tiny billing package."""
+
+from billing.ledger import Ledger
+
+__all__ = ["Ledger"]
+-- base/billing/__main__.py --
+"""Command line entry point: python -m billing 10.00 2.50"""
+
+import sys
+
+from billing.ledger import Ledger
+
+
+def main(argv):
+    ledger = Ledger()
+    for text in argv:
+        ledger.add(float(text))
+    print(f"total: {ledger.total():.2f}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+-- base/billing/ledger.py --
+"""The ledger: a list of amounts and their total."""
+
+
+class Ledger:
+    def __init__(self):
+        self._amounts = []
+
+    def add(self, amount):
+        if amount < 0:
+            raise ValueError("amount must not be negative")
+        self._amounts.append(amount)
+
+    def total(self):
+        return sum(self._amounts)
+-- base/tests/__init__.py --
+-- base/tests/test_ledger.py --
+import unittest
+
+from billing.ledger import Ledger
+
+
+class LedgerTest(unittest.TestCase):
+    def test_total_of_two_amounts(self):
+        ledger = Ledger()
+        ledger.add(10.0)
+        ledger.add(2.5)
+        self.assertEqual(ledger.total(), 12.5)
+
+    def test_empty_ledger_is_zero(self):
+        self.assertEqual(Ledger().total(), 0)
+
+    def test_negative_amount_rejected(self):
+        with self.assertRaises(ValueError):
+            Ledger().add(-1)
+-- a1/billing/__init__.py --
+"""A tiny billing package."""
+
+from billing.ledger import Ledger
+from billing.tax import apply_tax
+
+__all__ = ["Ledger", "apply_tax"]
+-- a1/billing/tax.py --
+"""Tax."""
+
+CENTS = 2
+
+
+def apply_tax(amount, rate):
+    """Return ``amount`` with tax added, rounded to cents."""
+    if rate < 0:
+        raise ValueError("rate must not be negative")
+    return round(amount * (1 + rate), CENTS)
+-- a1/tests/test_tax.py --
+import unittest
+
+from billing.tax import apply_tax
+
+
+class TaxTest(unittest.TestCase):
+    def test_apply_tax(self):
+        self.assertEqual(apply_tax(100.0, 0.2), 120.0)
+
+    def test_negative_rate_rejected(self):
+        with self.assertRaises(ValueError):
+            apply_tax(100.0, -0.2)

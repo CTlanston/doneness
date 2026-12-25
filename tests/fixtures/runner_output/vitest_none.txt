@@ -1,0 +1,4 @@
+vitest 0 passed=0 failed=0 errors=0 skipped=0
+No test files found, exiting with code 1
+
+include: **/*.{test,spec}.?(c|m)[jt]s?(x)

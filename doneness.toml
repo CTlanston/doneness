@@ -1,0 +1,22 @@
+# doneness judges its own changes. The version of this file on the base branch decides, and a change to it blocks
+# until a person accepts it with --trust-config.
+
+[check]
+# Only the unit tests, because the revert probe and every placebo probe run them again. CI also runs the whole suite,
+# on every supported Python.
+test_cmd = "{python} -m unittest discover -s tests/unit -t ."
+# verify.py loads the gates by name, so no import leads to these.
+entrypoints = [
+    "doneness/gates/governance.py",
+    "doneness/gates/placebo.py",
+    "doneness/gates/revert.py",
+    "doneness/gates/stubs.py",
+    "doneness/gates/syntax.py",
+    "doneness/gates/tautology.py",
+    "doneness/gates/tells.py",
+    "doneness/gates/wiring.py",
+]
+
+[check.placebo]
+# The unit tests take more than a minute, and what the time is too short for ends as UNPROVEN.
+budget_s = 1200

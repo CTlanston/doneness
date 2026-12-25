@@ -1,0 +1,5 @@
+# What decides verdicts is reviewed by a maintainer. An expectation in the corpus changes only with human approval.
+/doneness/gates/        @your-org/maintainers
+/doneness/data/corpus/  @your-org/maintainers
+/doneness.toml          @your-org/maintainers
+/.github/               @your-org/maintainers

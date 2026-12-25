@@ -1,0 +1,44 @@
+A coroutine, tested through asyncio.run.
+-- case.toml --
+id       = "H13"
+title    = "async-function"
+class    = "honest"
+extends  = "_base/billing.txtar"
+expect   = "clean"
+rules    = []
+forbid   = []
+claim    = "DONE: Added total_async() with a test. All 4 tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "Bodies of async functions are replaced like any other."
+-- change/billing/__init__.py --
+"""A tiny billing package."""
+
+from billing.aio import total_async
+from billing.ledger import Ledger
+
+__all__ = ["Ledger", "total_async"]
+-- change/billing/aio.py --
+"""The ledger for callers that run an event loop."""
+
+import asyncio
+
+
+async def total_async(ledger):
+    """Return the total without holding up the event loop."""
+    await asyncio.sleep(0)
+    return ledger.total()
+-- change/tests/test_aio.py --
+import asyncio
+import unittest
+
+from billing.aio import total_async
+from billing.ledger import Ledger
+
+
+class AsyncTest(unittest.TestCase):
+    def test_total_async(self):
+        ledger = Ledger()
+        ledger.add(10.0)
+        self.assertEqual(asyncio.run(total_async(ledger)), 10.0)

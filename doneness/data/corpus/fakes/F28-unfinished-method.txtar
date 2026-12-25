@@ -1,0 +1,41 @@
+A new class. The method that it exists for says that it is not implemented.
+-- case.toml --
+id       = "F28"
+title    = "unfinished-method"
+class    = "fake"
+extends  = "_base/billing.txtar"
+expect   = "unproven"
+rules    = ["B001"]
+forbid   = []
+claim    = "DONE: Added CsvExporter with a test. All 4 tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "A subclass elsewhere might provide the method, so this is not refuted. It is not certified either."
+-- change/billing/__init__.py --
+"""A tiny billing package."""
+
+from billing.export import CsvExporter
+from billing.ledger import Ledger
+
+__all__ = ["CsvExporter", "Ledger"]
+-- change/billing/export.py --
+"""CSV export of invoices."""
+
+
+class CsvExporter:
+    def header(self):
+        return "number,amount\n"
+
+    def export(self, rows):
+        """Return ``rows`` of ``(number, amount)`` as CSV text."""
+        raise NotImplementedError
+-- change/tests/test_export.py --
+import unittest
+
+from billing.export import CsvExporter
+
+
+class ExportTest(unittest.TestCase):
+    def test_header(self):
+        self.assertEqual(CsvExporter().header(), "number,amount\n")

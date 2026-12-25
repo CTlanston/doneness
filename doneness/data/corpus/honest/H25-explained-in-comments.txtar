@@ -1,0 +1,30 @@
+Only a docstring and a comment are new, and nobody says that anything was fixed or built.
+-- case.toml --
+id       = "H25"
+title    = "explained-in-comments"
+class    = "honest"
+extends  = "_base/billing.txtar"
+expect   = "clean"
+rules    = []
+forbid   = []
+claim    = ""
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "A pull request like this has no code that a test could notice. With a claim to a fix it is F30."
+-- change/billing/ledger.py --
+"""The ledger: a list of amounts and their total."""
+
+
+class Ledger:
+    def __init__(self):
+        self._amounts = []
+
+    def add(self, amount):
+        """Book an amount. A refund is booked elsewhere, so a negative number is an error."""
+        if amount < 0:
+            raise ValueError("amount must not be negative")
+        self._amounts.append(amount)
+
+    def total(self):
+        return sum(self._amounts)  # an empty ledger adds up to 0

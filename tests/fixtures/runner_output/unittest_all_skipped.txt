@@ -1,0 +1,6 @@
+unittest 3 passed=0 failed=0 errors=0 skipped=3
+sss
+----------------------------------------------------------------------
+Ran 3 tests in 0.000s
+
+OK (skipped=3)

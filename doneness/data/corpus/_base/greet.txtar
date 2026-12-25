@@ -1,0 +1,28 @@
+A project without Python, for the gates that work in every language.
+-- base/README.md --
+# greet
+
+Says hello from the shell.
+
+    sh greet.sh Ada
+-- base/greet.sh --
+#!/bin/sh
+# Usage: greet.sh NAME
+name=${1:-world}
+echo "Hello, $name!"
+-- base/tests/run.sh --
+#!/bin/sh
+# Checks greet.sh. Stops at the first difference.
+set -eu
+cd "$(dirname "$0")/.."
+
+check() {
+    if [ "$2" != "$3" ]; then
+        echo "$1: expected '$3', got '$2'"
+        exit 1
+    fi
+    echo "$1: fine"
+}
+
+check "a name" "$(sh greet.sh Ada)" "Hello, Ada!"
+check "no name" "$(sh greet.sh)" "Hello, world!"

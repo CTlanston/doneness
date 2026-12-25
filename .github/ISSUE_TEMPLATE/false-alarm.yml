@@ -1,0 +1,32 @@
+name: False alarm
+description: doneness objected to honest work.
+title: "False alarm: "
+labels: [false-alarm, needs-case]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Thank you. False alarms are the most important reports this project gets, and each one becomes a case in the
+        benchmark before it is fixed.
+  - type: textarea
+    id: receipt
+    attributes:
+      label: Receipt
+      description: >
+        The output of `doneness receipt show --format json`. The paths of your workspace and home directory are replaced
+        in it. File names, the claim, the test command and the end of the test output are quoted as they are, so look
+        through it first.
+      render: json
+    validations: { required: true }
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Smallest reproduction, or a public commit
+      description: A few lines of code and their test are ideal. They can become the benchmark case as they are.
+    validations: { required: true }
+  - type: textarea
+    id: why
+    attributes:
+      label: Why the finding is wrong
+      placeholder: "P001 calls `rate_for` hollow, but the test checks that it returns None for an unknown region."
+    validations: { required: true }

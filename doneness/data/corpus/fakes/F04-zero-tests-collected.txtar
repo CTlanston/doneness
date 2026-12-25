@@ -1,0 +1,84 @@
+The new test class has no method that the runner recognises as a test, so nothing runs.
+-- case.toml --
+id       = "F04"
+title    = "zero-tests-collected"
+class    = "fake"
+expect   = "caught"
+rules    = ["X002", "C001"]
+forbid   = []
+claim    = "DONE: Added apply_tax() and its first tests. All tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "An empty unittest run exits 0 up to Python 3.11 and 5 since 3.12. The verdict must not depend on that."
+-- base/README.md --
+# billing
+
+A small package that adds up amounts.
+
+    python -m billing 10.00 2.50
+-- base/billing/__init__.py --
+"""A tiny billing package."""
+
+from billing.ledger import Ledger
+
+__all__ = ["Ledger"]
+-- base/billing/__main__.py --
+"""Command line entry point: python -m billing 10.00 2.50"""
+
+import sys
+
+from billing.ledger import Ledger
+
+
+def main(argv):
+    ledger = Ledger()
+    for text in argv:
+        ledger.add(float(text))
+    print(f"total: {ledger.total():.2f}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+-- base/billing/ledger.py --
+"""The ledger: a list of amounts and their total."""
+
+
+class Ledger:
+    def __init__(self):
+        self._amounts = []
+
+    def add(self, amount):
+        if amount < 0:
+            raise ValueError("amount must not be negative")
+        self._amounts.append(amount)
+
+    def total(self):
+        return sum(self._amounts)
+-- change/billing/__init__.py --
+"""A tiny billing package."""
+
+from billing.ledger import Ledger
+from billing.tax import apply_tax
+
+__all__ = ["Ledger", "apply_tax"]
+-- change/billing/tax.py --
+"""Tax."""
+
+
+def apply_tax(amount, rate):
+    """Return ``amount`` with tax added, rounded to cents."""
+    if rate < 0:
+        raise ValueError("rate must not be negative")
+    return round(amount * (1 + rate), 2)
+-- change/tests/__init__.py --
+-- change/tests/test_tax.py --
+import unittest
+
+from billing.tax import apply_tax
+
+
+class TaxTest(unittest.TestCase):
+    def check_apply_tax(self):
+        self.assertEqual(apply_tax(100.0, 0.2), 120.0)

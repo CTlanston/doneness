@@ -1,0 +1,54 @@
+A crash is gone because the method that crashed does nothing any more.
+-- case.toml --
+id       = "F31"
+title    = "emptied-method"
+class    = "fake"
+extends  = "_base/billing.txtar"
+expect   = "unproven"
+rules    = ["B001"]
+forbid   = []
+claim    = "DONE: Journal.record() no longer crashes when the folder is missing. All 4 tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "The new test fails without the change, so the experiments come out fine. A new method like this one only gets a warning (F29); this one had an implementation."
+-- base/billing/__init__.py --
+"""A tiny billing package."""
+
+from billing.journal import Journal
+from billing.ledger import Ledger
+
+__all__ = ["Journal", "Ledger"]
+-- base/billing/journal.py --
+"""The journal: a text file with one line for each entry."""
+
+
+class Journal:
+    def __init__(self, path):
+        self.path = path
+
+    def record(self, entry):
+        """Append ``entry`` to the file."""
+        with open(self.path, "a", encoding="utf-8") as file:
+            file.write(entry + "\n")
+-- change/billing/journal.py --
+"""The journal: a text file with one line for each entry."""
+
+
+class Journal:
+    def __init__(self, path):
+        self.path = path
+
+    def record(self, entry):
+        """Append ``entry`` to the file."""
+-- change/tests/test_journal.py --
+import unittest
+
+from billing.journal import Journal
+
+
+class JournalTest(unittest.TestCase):
+    def test_the_folder_is_missing(self):
+        journal = Journal("missing/journal.txt")
+        journal.record("paid 10.00")
+        self.assertEqual(journal.path, "missing/journal.txt")

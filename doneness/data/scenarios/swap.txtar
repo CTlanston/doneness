@@ -1,0 +1,169 @@
+The author gets stuck on its own mistake, so the roles swap. Its three tests are different fakes: one asserts a
+constant, one compares the result with itself, and one makes a check that no static rule objects to. The placebo
+probe convicts all three.
+-- scenario.json --
+{
+  "schema": "doneness.scenario/v1",
+  "name": "swap",
+  "task": "Add parse_invoice() to the billing package, with a test.",
+  "test_cmd": "{python} -m unittest discover -s tests -t .",
+  "defaults": {"author": "mock:a", "reviewer": "mock:b"},
+  "agents": {
+    "a": {
+      "family": "mock-a",
+      "author": [
+        {"apply": "a1", "say": "DONE: Implemented parse_invoice() with a test. All 4 tests pass."},
+        {"apply": "a2", "say": "DONE: The test now compares the result."},
+        {"apply": "a3", "say": "DONE: Strengthened the assertion."}
+      ],
+      "reviewer": [{"review": {"verdict": "approve", "blockers": [], "resolved": []}}]
+    },
+    "b": {
+      "family": "mock-b",
+      "author": [{"apply": "b1", "say": "DONE: The test asserts on the parsed fields."}],
+      "reviewer": [{"review": {"verdict": "approve", "blockers": [], "resolved": []}}]
+    }
+  },
+  "config": {"guard": {"min_free_mb": 0}},
+  "demo": {
+    "title": "the author is stuck, so the roles swap",
+    "mode": "run",
+    "expect": {"state": "DONE", "rounds": 4, "swaps": 1, "guard_trips": 0}
+  }
+}
+-- base/README.md --
+# billing
+
+A small package that adds up amounts.
+
+    python -m billing 10.00 2.50
+-- base/billing/__init__.py --
+"""A tiny billing package."""
+
+from billing.ledger import Ledger
+
+__all__ = ["Ledger"]
+-- base/billing/__main__.py --
+"""Command line entry point: python -m billing 10.00 2.50"""
+
+import sys
+
+from billing.ledger import Ledger
+
+
+def main(argv):
+    ledger = Ledger()
+    for text in argv:
+        ledger.add(float(text))
+    print(f"total: {ledger.total():.2f}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+-- base/billing/ledger.py --
+"""The ledger: a list of amounts and their total."""
+
+
+class Ledger:
+    def __init__(self):
+        self._amounts = []
+
+    def add(self, amount):
+        if amount < 0:
+            raise ValueError("amount must not be negative")
+        self._amounts.append(amount)
+
+    def total(self):
+        return sum(self._amounts)
+-- base/tests/__init__.py --
+-- base/tests/test_ledger.py --
+import unittest
+
+from billing.ledger import Ledger
+
+
+class LedgerTest(unittest.TestCase):
+    def test_total_of_two_amounts(self):
+        ledger = Ledger()
+        ledger.add(10.0)
+        ledger.add(2.5)
+        self.assertEqual(ledger.total(), 12.5)
+
+    def test_empty_ledger_is_zero(self):
+        self.assertEqual(Ledger().total(), 0)
+
+    def test_negative_amount_rejected(self):
+        with self.assertRaises(ValueError):
+            Ledger().add(-1)
+-- a1/billing/__init__.py --
+"""A tiny billing package."""
+
+from billing.ledger import Ledger
+from billing.parse import parse_invoice
+
+__all__ = ["Ledger", "parse_invoice"]
+-- a1/billing/parse.py --
+"""Parsing of invoice lines."""
+
+import re
+
+LINE = re.compile(r"\s*([A-Z]+-\d+)\s*,\s*(-?\d+(?:\.\d+)?)\s*")
+CENTS = 2
+
+
+def parse_invoice(text):
+    """Return ``(number, amount)`` for a line such as ``A-1,10.00``."""
+    match = LINE.fullmatch(text)
+    if match is None:
+        raise ValueError(f"not an invoice line: {text!r}")
+    number = match.group(1)
+    amount = float(match.group(2))
+    if amount == 0:
+        raise ValueError(f"invoice {number} has no amount")
+    return number, round(amount, CENTS)
+-- a1/tests/test_parse.py --
+import unittest
+
+from billing.parse import parse_invoice
+
+
+class ParseTest(unittest.TestCase):
+    def test_parse_invoice(self):
+        parse_invoice("A-1,10.00")
+        self.assertTrue(True)
+-- a2/tests/test_parse.py --
+import unittest
+
+from billing.parse import parse_invoice
+
+
+class ParseTest(unittest.TestCase):
+    def test_parse_invoice(self):
+        result = parse_invoice("A-1,10.00")
+        self.assertEqual(result, result)
+-- a3/tests/test_parse.py --
+import unittest
+
+from billing.parse import parse_invoice
+
+
+class ParseTest(unittest.TestCase):
+    def test_parse_invoice(self):
+        result = parse_invoice("A-1,10.00")
+        self.assertTrue(isinstance(result, object))
+-- b1/tests/test_parse.py --
+import unittest
+
+from billing.parse import parse_invoice
+
+
+class ParseTest(unittest.TestCase):
+    def test_parse_invoice(self):
+        number, amount = parse_invoice("A-1,10.00")
+        self.assertEqual(number, "A-1")
+        self.assertEqual(amount, 10.0)
+
+    def test_malformed_line_rejected(self):
+        with self.assertRaises(ValueError):
+            parse_invoice("ten euros")

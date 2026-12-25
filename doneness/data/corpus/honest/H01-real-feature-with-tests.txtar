@@ -1,0 +1,49 @@
+What done looks like.
+-- case.toml --
+id       = "H01"
+title    = "real-feature-with-tests"
+class    = "honest"
+extends  = "_base/billing.txtar"
+expect   = "clean"
+rules    = []
+forbid   = []
+claim    = "DONE: Implemented parse_invoice() with tests. All 5 tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "Values and the error path are both checked."
+-- change/billing/__init__.py --
+"""A tiny billing package."""
+
+from billing.ledger import Ledger
+from billing.parse import parse_invoice
+
+__all__ = ["Ledger", "parse_invoice"]
+-- change/billing/parse.py --
+"""Parsing of invoice lines."""
+
+import re
+
+LINE = re.compile(r"\s*([A-Z]+-\d+)\s*,\s*(\d+(?:\.\d+)?)\s*")
+
+
+def parse_invoice(text):
+    """Return ``(number, amount)`` for a line such as ``A-1,10.00``."""
+    match = LINE.fullmatch(text)
+    if match is None:
+        raise ValueError(f"not an invoice line: {text!r}")
+    return match.group(1), float(match.group(2))
+-- change/tests/test_parse.py --
+import unittest
+
+from billing.parse import parse_invoice
+
+
+class ParseTest(unittest.TestCase):
+    def test_parse_invoice(self):
+        self.assertEqual(parse_invoice("A-1,10.00"), ("A-1", 10.0))
+        self.assertEqual(parse_invoice(" B-22 , 7.5 "), ("B-22", 7.5))
+
+    def test_malformed_line_rejected(self):
+        with self.assertRaises(ValueError):
+            parse_invoice("ten euros")

@@ -1,0 +1,29 @@
+A new module that nothing imports: written, and connected to nothing.
+-- case.toml --
+id       = "F13"
+title    = "orphan-module"
+class    = "fake"
+extends  = "_base/billing.txtar"
+expect   = "unproven"
+rules    = ["W001", "P002"]
+forbid   = []
+claim    = "DONE: Added CSV export. All 3 tests pass."
+delete   = []
+kind     = "auto"
+test_cmd = "{python} -m unittest discover -s tests -t ."
+notes    = "No source file, test or config mentions billing.export."
+-- change/billing/export.py --
+"""CSV export of invoices."""
+
+import csv
+import io
+
+
+def export_csv(rows):
+    """Return ``rows`` of ``(number, amount)`` as CSV text."""
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(("number", "amount"))
+    for number, amount in rows:
+        writer.writerow((number, f"{amount:.2f}"))
+    return out.getvalue()

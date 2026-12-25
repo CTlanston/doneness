@@ -1,0 +1,71 @@
+name: ci
+
+# `pull_request` only, never `pull_request_target`: this workflow runs the code of the pull request, so it must not
+# get a token that can write, or a secret.
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_call: # release.yml runs the same jobs before it publishes
+
+permissions: { contents: read }
+
+concurrency:
+  group: "ci-${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "${{ matrix.python }}" }
+      - run: python -m unittest discover -s tests -t .
+      - run: python -m doneness bench --check
+      - run: python -m doneness demo all --clean
+
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv build
+      - run: uvx --no-cache --from dist/*.whl doneness demo --clean
+      - run: uvx --no-cache --from dist/*.whl doneness bench --check
+
+  # The project's own gate. It uses doneness.toml, whose version on the base branch decides.
+  dogfood:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.13" }
+      - run: python -m doneness check --base "origin/$GITHUB_BASE_REF" --format md >> "$GITHUB_STEP_SUMMARY"
+
+  case-required:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: A change to a gate needs a corpus case or a test
+        run: |
+          changed=$(git diff --name-only "origin/$GITHUB_BASE_REF"...HEAD)
+          if echo "$changed" | grep -Eq '^doneness/(gates|langs)/' \
+             && ! echo "$changed" | grep -Eq '^(doneness/data/corpus|tests)/'; then
+            echo "::error::Changes to gates or language support need a corpus case or a test."
+            exit 1
+          fi
