@@ -8,6 +8,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import tomllib
@@ -158,7 +159,7 @@ def paired(pr: Record) -> bool:
 def isolation(online: bool = False) -> list[str]:
     args = ["bwrap", "--die-with-parent", "--new-session", "--unshare-all"]
     args += ["--share-net"] if online else ["--unshare-net"]
-    for path in ("/usr/bin", "/usr/lib", "/usr/lib64", "/usr/share", "/usr/local/bin/uv"):
+    for path in ("/usr/bin", "/usr/lib", "/usr/lib64", "/usr/share", "/usr/local/bin/uv", "/etc/passwd", "/etc/group"):
         args += ["--ro-bind", path, path]
     for name in ("bin", "lib", "lib64"):
         args += ["--symlink", "usr/" + name, "/" + name]
@@ -230,6 +231,29 @@ def dependencies(repo: Path, sha: str, stamp: str) -> Record:
     return {"exclude_newer": stamp}
 
 
+# These pinned pytest releases predate 3.13 and use deprecated AST APIs.
+PY311 = Path.home() / ".local/share/uv/python/cpython-3.11-linux-x86_64-gnu"
+
+
+def historical_python(repo: Path, sha: str, project: Record, snapshot: Record) -> bool:
+    if project.get("repo") != "pallets/jinja" or snapshot.get("lock") != "requirements/tests.txt":
+        return False
+    pins = git(repo, "show", sha + ":" + snapshot["lock"])
+    return bool(re.search(r"(?im)^\s*pytest\s*==\s*[67]\.", pins))
+
+
+# An editable build can generate this ignored module. Transfer only that file
+# inside the offline sandbox, never following build-tree links on the host.
+RESTORE_VERSION = """from pathlib import Path
+source = Path('/build/src/pluggy/_version.py')
+target = Path('/src/src/pluggy/_version.py')
+if source.is_file() and not target.exists():
+    with target.open('xb') as output:
+        output.write(source.read_bytes())
+    print('restored', target)
+"""
+
+
 def stage(
     repo: Path,
     project: Record,
@@ -243,6 +267,8 @@ def stage(
     sha = pr["head_or_merge_sha"]
     snapshot = dependencies(repo, sha, pr["commit_utc"])
     result["dependencies"] = snapshot
+    legacy = historical_python(repo, sha, project, snapshot)
+    interpreter = "/python311/bin/python3.11" if legacy else "/usr/bin/python3"
     with tempfile.TemporaryDirectory() as temp, log.open("w") as stream:
         root = Path(temp)
         env = root / "env"
@@ -265,6 +291,10 @@ def stage(
                 str(tree),
                 "/src",
             ]
+            if legacy:
+                args += ["--ro-bind", str(PY311.resolve(strict=True)), "/python311"]
+            if RESTORE_VERSION in cmd:
+                args += ["--ro-bind", str(root / "build"), "/build"]
             if online:
                 args += ["--bind", str(wheel_cache), "/env/cache", "--setenv", "UV_CACHE_DIR", "/env/cache"]
             args += ["--chdir", "/src"]
@@ -287,7 +317,8 @@ def stage(
                 raise RuntimeError(f"{cmd[0]} exited {proc.returncode}")
             return proc
 
-        invoke("uv", "venv", "--python", "/usr/bin/python3", "/env/venv")
+        invoke("uv", "venv", "--python", interpreter, "/env/venv")
+        snapshot["python"] = invoke("/env/venv/bin/python", "-V").stdout.strip()
         # Historical releases may have different test dependencies from the latest release.
         groups = {}
         if git(repo, "ls-tree", sha, "--", "pyproject.toml"):
@@ -315,12 +346,17 @@ def stage(
             specs += ["-r", lock]
         else:
             specs += ["--exclude-newer", snapshot["exclude_newer"]]
-        invoke("uv", "pip", "install", "--python", "/env/venv/bin/python", "-e", ".", *specs)
+        # Tenacity declares typeguard in the test extra only on revisions that need it.
+        editable = ".[test]" if project.get("repo") == "jd/tenacity" else "."
+        snapshot["editable"] = editable
+        invoke("uv", "pip", "install", "--python", "/env/venv/bin/python", "-e", editable, *specs)
         snapshot["installed"] = json.loads(
             invoke("uv", "pip", "list", "--python", "/env/venv/bin/python", "--format", "json").stdout
         )
         tree = root / "fresh"
         checkout(repo, tree, sha)
+        if project.get("repo") == "pytest-dev/pluggy":
+            invoke("python", "-I", "-S", "-c", RESTORE_VERSION)
         if "distribution" in project:
             # Check the installed wheel metadata, even for a setuptools backend.
             invoke(
@@ -470,8 +506,28 @@ def read(path: Path) -> Record:
     return json.loads(path.read_text()) if path.exists() else {}
 
 
+def archive(folder: Path, reason: str, names: tuple[str, ...]) -> None:
+    dest = Path(tempfile.mkdtemp(prefix=reason + "-", dir=folder))
+    print(f"{reason}: archiving prior evidence in {dest}", file=sys.stderr, flush=True)
+    # Move baseline.json last so an interrupted archive cannot leave stale
+    # downstream receipts attached to a new baseline.
+    for name in names:
+        for suffix in (".log", ".json"):
+            path = folder / (name + suffix)
+            if path.exists():
+                path.rename(dest / path.name)
+
+
 def measure(
-    repo: Path, p: Record, pr: Record, folder: Path, name: str, base: str | None, *, cache: Path | None = None
+    repo: Path,
+    p: Record,
+    pr: Record,
+    folder: Path,
+    name: str,
+    base: str | None,
+    *,
+    cache: Path | None = None,
+    retry_broken: bool = False,
 ) -> Record:
     path = folder / (name + ".json")
     previous = read(path)
@@ -484,7 +540,16 @@ def measure(
             or previous["command"] != p["test_command"]
         ):
             raise ValueError("incompatible prior measurement")
-        return previous
+        if not (
+            retry_broken
+            and name == "baseline"
+            and previous.get("green") is False
+            and not read(folder / "retry.json").get("green")
+        ):
+            return previous
+        archive(folder, "retry-broken-baselines", ("repeat", "paired", "primary", "retry", "baseline"))
+    elif path.exists() or path.with_suffix(".log").exists():
+        archive(folder, "resume", (name,))
     folder.mkdir(parents=True, exist_ok=True)
     result: Record = {"doneness_sha": FROZEN, "pr": pr, "python": p["python"], "command": p["test_command"]}
     log = path.with_suffix(".log")
@@ -498,7 +563,7 @@ def measure(
     return result
 
 
-def run(projects: list[Record], out: Path, repeat: bool) -> None:
+def run(projects: list[Record], out: Path, repeat: bool, *, retry_broken: bool = False) -> None:
     version = preflight()
     if git(ROOT, "diff", FROZEN, "--", "doneness") or git(
         ROOT, "ls-files", "--others", "--exclude-standard", "doneness"
@@ -513,7 +578,7 @@ def run(projects: list[Record], out: Path, repeat: bool) -> None:
             clone(p["url"], repo)
             for i, pr in enumerate(p["primary"]):
                 folder = location(out, p, pr)
-                baseline = measure(repo, p, pr, folder, "baseline", None, cache=cache)
+                baseline = measure(repo, p, pr, folder, "baseline", None, cache=cache, retry_broken=retry_broken)
                 if not baseline.get("green"):
                     if baseline.get("green") is False:
                         measure(repo, p, pr, folder, "retry", None, cache=cache)
@@ -676,6 +741,11 @@ def main() -> None:
         if name != "select":
             cmd.add_argument("--out-dir", type=Path, required=True)
         if name == "run":
+            cmd.add_argument(
+                "--retry-broken-baselines",
+                action="store_true",
+                help="archive and remeasure failed, non-flaky baselines and their dependent stages",
+            )
             cmd.add_argument("--repeat-sample", type=int, choices=[10])
     args = parser.parse_args()
     if args.action == "select":
@@ -688,7 +758,7 @@ def main() -> None:
         relative = args.manifest.resolve().relative_to(ROOT)
         if git(ROOT, "rev-parse", f"HEAD:{relative}") != git(ROOT, "hash-object", str(relative)):
             raise SystemExit("Commit the preregistration before replay")
-        run(projects, args.out_dir, bool(args.repeat_sample))
+        run(projects, args.out_dir, bool(args.repeat_sample), retry_broken=args.retry_broken_baselines)
     elif args.action == "sheet":
         sheet(projects, args.out_dir)
     else:

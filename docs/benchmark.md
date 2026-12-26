@@ -194,6 +194,12 @@ review and commit the generated `tools/wild/manifest.json` and pass the clean-ro
   Prefer locked dependencies, otherwise limit packages to the commit timestamp. Only installation gets network
   access and mounts the disposable wheel cache at `DIR/.uv-cache`. Standalone tests run separately from the
   gate. Retry a failed baseline once to identify flakes.
+- After an environment correction, add `--retry-broken-baselines` once to archive failed non-flaky
+  baselines, logs and dependent receipts beside the originals and rerun those PRs. Resume interruptions
+  without the flag. Keep green baselines. Use Tenacity’s declared test extra and preserve Pluggy’s
+  build-generated version module when present. Jinja locks pinning pytest 6 or 7 use uv-managed CPython
+  3.11 for compatibility. New receipts record the test interpreter in `dependencies.python`, while the
+  manifest Python version still identifies the host used for the gate.
 - Verify the import path before checking the first parent with the frozen default gate, JSON output and no claim.
   For multi-commit rebases or fast-forwards that cover only the final commit, also check the full range in
   a fresh checkout. Keep this comparison separate. Single-commit rewritten tips are classified as squashes
