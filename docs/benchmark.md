@@ -175,9 +175,9 @@ Your own corpus works too: `doneness bench --corpus path/to/cases --check`.
 
 ## Tier W — wild replay protocol
 
-Selection is pending. The five candidates are [Click](https://github.com/pallets/click),
-[packaging](https://github.com/pypa/packaging), [more-itertools](https://github.com/more-itertools/more-itertools),
-[structlog](https://github.com/hynek/structlog) and [python-dotenv](https://github.com/theskumar/python-dotenv).
+The five preregistered candidates are [Jinja](https://github.com/pallets/jinja),
+[structlog](https://github.com/hynek/structlog), [Tenacity](https://github.com/jd/tenacity),
+[more-itertools](https://github.com/more-itertools/more-itertools) and [pluggy](https://github.com/pytest-dev/pluggy).
 The six projects used for tuning are excluded. No replay results are available.
 
 Run `python3 tools/wild_replay.py select` with read access through GitHub CLI, Git, uv and Bubblewrap.
@@ -192,7 +192,8 @@ review and commit the generated `tools/wild/manifest.json` and pass the clean-ro
 - After preregistration, use `run --out-dir DIR --repeat-sample 10` with the same script and an external
   evidence directory. Resume with the same command. Each stage gets a fresh environment and editable install.
   Prefer locked dependencies, otherwise limit packages to the commit timestamp. Only installation gets network
-  access. Standalone tests run separately from the gate. Retry a failed baseline once to identify flakes.
+  access and mounts the disposable wheel cache at `DIR/.uv-cache`. Standalone tests run separately from the
+  gate. Retry a failed baseline once to identify flakes.
 - Verify the import path before checking the first parent with the frozen default gate, JSON output and no claim.
   For multi-commit rebases or fast-forwards that cover only the final commit, also check the full range in
   a fresh checkout. Keep this comparison separate. Single-commit rewritten tips are classified as squashes

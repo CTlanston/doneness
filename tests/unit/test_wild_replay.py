@@ -96,6 +96,45 @@ class ReplayTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 wild.candidates("org/flask")
 
+    def test_selection_license_and_diagnostics(self):
+        slug = "pytest-dev/pluggy"
+        manifest = self.root / "manifest.json"
+        config = """
+[project]
+name = "pluggy"
+license = {text = "MIT"}
+[build-system]
+build-backend = "setuptools.build_meta"
+"""
+
+        def sample(green, seconds):
+            def run_sample(repo, project, pr, log, result):
+                log.write_text("prefix" + "." * 4000 + "suite output")
+                result.update(green=green, seconds=seconds)
+
+            return run_sample
+
+        with (
+            patch.dict(wild.CANDIDATES, {slug: wild.CANDIDATES[slug]}, clear=True),
+            patch.object(wild, "preflight", return_value="3.11"),
+            patch.object(wild.subprocess, "check_output", return_value='{"private":false,"archived":false}'),
+            patch.object(wild, "candidates", return_value=[self.node()]),
+            patch.object(wild, "clone"),
+            patch.object(wild, "classify", return_value={"head_or_merge_sha": self.tip}),
+            patch.object(wild, "git", return_value=config),
+            patch.object(wild, "stage") as stage,
+        ):
+            for green, seconds in [(False, 1), (True, 60)]:
+                stage.side_effect = sample(green, seconds)
+                with patch("builtins.print") as output, self.assertRaisesRegex(ValueError, "suite ineligible"):
+                    wild.select(manifest)
+                tail = output.call_args.args[0]
+                self.assertTrue(tail.endswith("suite output"))
+                self.assertNotIn("prefix", tail)
+            stage.side_effect = sample(True, 1)
+            wild.select(manifest)
+            self.assertEqual(wild.read(manifest)["projects"][0]["license"], "MIT")
+
     def test_isolation(self):
         a, b = self.root / "a", self.root / "b"
         wild.checkout(self.repo, a, self.tip)
@@ -114,6 +153,7 @@ class ReplayTest(unittest.TestCase):
         pr = wild.classify(self.repo, self.node())
         p = {"module": "sample", "test_command": ["python", "-m", "pytest", "-q"], "requires": ["pytest"]}
         original = wild.subprocess.run
+        cache = self.root / ".uv-cache"
         seen = []
 
         def sandbox(args, **kwargs):
@@ -126,9 +166,16 @@ class ReplayTest(unittest.TestCase):
             if cmd[:3] == ["uv", "pip", "install"]:
                 self.assertIn("--share-net", args)
                 self.assertIn("--exclude-newer", cmd)
+                mount = args.index("/env/cache")
+                self.assertEqual(args[mount - 2 : mount], ["--bind", str(cache)])
+                self.assertEqual((cache / "wheel").exists(), bool(seen))
+                (cache / "wheel").touch()
                 (source / "build-output").touch()
             else:
                 self.assertIn("--unshare-net", args)
+                self.assertNotIn("--share-net", args)
+                self.assertNotIn(str(cache), args)
+                self.assertNotIn("/env/cache", args)
             data = ""
             code = 0
             if "list" in cmd:
@@ -155,10 +202,10 @@ class ReplayTest(unittest.TestCase):
             return wild.subprocess.CompletedProcess(args, code, data)
 
         with patch.object(wild.subprocess, "run", side_effect=sandbox):
-            wild.stage(self.repo, p, pr, self.root / "baseline.log", {})
+            wild.stage(self.repo, p, pr, self.root / "baseline.log", {}, cache=cache)
             self.assertEqual(seen, ["baseline"])
             result = {}
-            wild.stage(self.repo, p, pr, self.root / "primary.log", result, self.parent)
+            wild.stage(self.repo, p, pr, self.root / "primary.log", result, self.parent, cache=cache)
             self.assertEqual(seen, ["baseline", "import", "probe"])
             self.assertEqual(result["receipt"]["summary"]["verdict"], "NOT_DONE")
 

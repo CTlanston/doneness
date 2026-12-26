@@ -23,11 +23,11 @@ FROZEN = "66973ff8e4fac6f8ac6a131947b3f5997bce392d"
 CUTOFF = "2026-12-26T00:00:00Z"
 EXCLUDED = {"flask", "httpx", "attrs", "llm", "sqlite-utils", "pipx"}
 CANDIDATES = {
-    "pallets/click": ("click", "BSD-3-Clause", ["pytest"]),
-    "pypa/packaging": ("packaging", "Apache-2.0 OR BSD-2-Clause", ["pytest", "pretend", "hypothesis"]),
-    "more-itertools/more-itertools": ("more_itertools", "MIT", ["pytest"]),
+    "pallets/jinja": ("jinja2", "BSD-3-Clause", ["pytest"]),
     "hynek/structlog": ("structlog", "MIT OR Apache-2.0", ["pytest", "pytest-asyncio", "freezegun", "pretend"]),
-    "theskumar/python-dotenv": ("dotenv", "BSD-3-Clause", ["pytest", "click", "mock"]),
+    "jd/tenacity": ("tenacity", "Apache-2.0", ["pytest", "tornado"]),
+    "more-itertools/more-itertools": ("more_itertools", "MIT", ["pytest"]),
+    "pytest-dev/pluggy": ("pluggy", "MIT", ["pytest"]),
 }
 STRATEGY = "uv.lock or test requirements lock, otherwise uv pip install --exclude-newer <commit_utc>"
 CODES = {"DONE": 0, "NOT_DONE": 1, "UNPROVEN": 3}
@@ -174,7 +174,6 @@ ENV = {
     "DONENESS_HOME": "/tmp/state",
     "LANG": "C.UTF-8",
     "PYTHONDONTWRITEBYTECODE": "1",
-    "UV_CACHE_DIR": "/env/cache",
     "UV_NO_CONFIG": "1",
     "UV_PYTHON_DOWNLOADS": "never",
     "UV_LINK_MODE": "copy",
@@ -231,7 +230,16 @@ def dependencies(repo: Path, sha: str, stamp: str) -> Record:
     return {"exclude_newer": stamp}
 
 
-def stage(repo: Path, project: Record, pr: Record, log: Path, result: Record, base: str | None = None) -> None:
+def stage(
+    repo: Path,
+    project: Record,
+    pr: Record,
+    log: Path,
+    result: Record,
+    base: str | None = None,
+    *,
+    cache: Path | None = None,
+) -> None:
     sha = pr["head_or_merge_sha"]
     snapshot = dependencies(repo, sha, pr["commit_utc"])
     result["dependencies"] = snapshot
@@ -239,6 +247,8 @@ def stage(repo: Path, project: Record, pr: Record, log: Path, result: Record, ba
         root = Path(temp)
         env = root / "env"
         env.mkdir()
+        wheel_cache = cache if cache is not None else root / "cache"
+        wheel_cache.mkdir(parents=True, exist_ok=True)
         tree = root / "build"
         checkout(repo, tree, sha)
 
@@ -254,9 +264,10 @@ def stage(repo: Path, project: Record, pr: Record, log: Path, result: Record, ba
                 "--ro-bind" if readonly else "--bind",
                 str(tree),
                 "/src",
-                "--chdir",
-                "/src",
             ]
+            if online:
+                args += ["--bind", str(wheel_cache), "/env/cache", "--setenv", "UV_CACHE_DIR", "/env/cache"]
+            args += ["--chdir", "/src"]
             if cmd[0] == "/usr/bin/python3":
                 args += ["--ro-bind", str(root / "tool"), "/tool"]
             print(cmd, file=stream, flush=True)
@@ -374,7 +385,10 @@ def select(path: Path) -> None:
             prs = [classify(repo, node) for node in nodes]
             sha = prs[0]["head_or_merge_sha"]
             config = tomllib.loads(git(repo, "show", sha + ":pyproject.toml"))
-            if config["project"]["license"] != license_id:
+            license_value = config["project"]["license"]
+            if isinstance(license_value, dict):
+                license_value = license_value.get("text")
+            if license_value != license_id:
                 raise ValueError("review license for " + slug)
             backend = config["build-system"]["build-backend"]
             if backend not in {"flit_core.buildapi", "hatchling.build", "setuptools.build_meta"}:
@@ -396,12 +410,12 @@ def select(path: Path) -> None:
             log = Path(temp) / "selection.log"
             try:
                 stage(repo, project, prs[0], log, sample)
+                if not sample["green"] or sample["seconds"] >= 60:
+                    raise ValueError("suite ineligible: " + slug)
             except Exception:
                 if log.exists():
-                    print(log.read_text()[-4000:])
+                    print(log.read_text(errors="replace")[-4000:], flush=True)
                 raise
-            if not sample["green"] or sample["seconds"] >= 60:
-                raise ValueError("suite ineligible: " + slug)
             project["standalone_seconds"] = sample["seconds"]
             projects.append(project)
     write(
@@ -456,7 +470,9 @@ def read(path: Path) -> Record:
     return json.loads(path.read_text()) if path.exists() else {}
 
 
-def measure(repo: Path, p: Record, pr: Record, folder: Path, name: str, base: str | None) -> Record:
+def measure(
+    repo: Path, p: Record, pr: Record, folder: Path, name: str, base: str | None, *, cache: Path | None = None
+) -> Record:
     path = folder / (name + ".json")
     previous = read(path)
     if previous and "error" not in previous:
@@ -473,7 +489,7 @@ def measure(repo: Path, p: Record, pr: Record, folder: Path, name: str, base: st
     result: Record = {"doneness_sha": FROZEN, "pr": pr, "python": p["python"], "command": p["test_command"]}
     log = path.with_suffix(".log")
     try:
-        stage(repo, p, pr, log, result, base)
+        stage(repo, p, pr, log, result, base, cache=cache)
     except (OSError, subprocess.SubprocessError, RuntimeError, ValueError, KeyError, TypeError) as exc:
         result["error"] = str(exc)
         with log.open("a") as stream:
@@ -488,6 +504,7 @@ def run(projects: list[Record], out: Path, repeat: bool) -> None:
         ROOT, "ls-files", "--others", "--exclude-standard", "doneness"
     ):
         raise SystemExit("production tree differs from frozen SHA")
+    cache = out.resolve() / ".uv-cache"
     for p in projects:
         if version != p["python"]:
             raise SystemExit("Python version differs from manifest")
@@ -496,16 +513,16 @@ def run(projects: list[Record], out: Path, repeat: bool) -> None:
             clone(p["url"], repo)
             for i, pr in enumerate(p["primary"]):
                 folder = location(out, p, pr)
-                baseline = measure(repo, p, pr, folder, "baseline", None)
+                baseline = measure(repo, p, pr, folder, "baseline", None, cache=cache)
                 if not baseline.get("green"):
                     if baseline.get("green") is False:
-                        measure(repo, p, pr, folder, "retry", None)
+                        measure(repo, p, pr, folder, "retry", None, cache=cache)
                     continue
-                measure(repo, p, pr, folder, "primary", pr["first_parent_sha"])
+                measure(repo, p, pr, folder, "primary", pr["first_parent_sha"], cache=cache)
                 if paired(pr):
-                    measure(repo, p, pr, folder, "paired", pr["pr_base_sha"])
+                    measure(repo, p, pr, folder, "paired", pr["pr_base_sha"], cache=cache)
                 if repeat and i in (0, 20):
-                    measure(repo, p, pr, folder, "repeat", pr["first_parent_sha"])
+                    measure(repo, p, pr, folder, "repeat", pr["first_parent_sha"], cache=cache)
 
 
 def fingerprints(doc: Record) -> list[str]:
