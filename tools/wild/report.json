@@ -9,6 +9,11 @@
   "partial": 0,
   "paired_errors": 0,
   "repeat_errors": 0,
+  "cumulative_green_by_attempt": [
+    145,
+    188,
+    200
+  ],
   "per_project": {
     "pallets/jinja": {
       "green": 40,
@@ -42,6 +47,77 @@
   },
   "objections": 50,
   "objections_per_200": 0.25,
+  "objection_skips": {
+    "by_status": {
+      "none_reported": 21,
+      "unattributed": 26,
+      "changed_line": 1,
+      "same_file_only": 2
+    },
+    "changed_line_or_more_skips_same_passes": [
+      {
+        "repo": "hynek/structlog",
+        "pr": 849,
+        "status": "unattributed",
+        "skip_details": "",
+        "exec_counts": {
+          "runner": "pytest",
+          "total": 922,
+          "passed": 884,
+          "failed": 0,
+          "errors": 0,
+          "skipped": 38
+        },
+        "more_skips_same_passes": "Earlier sampled PR #818 had 884 passed, 37 skipped"
+      },
+      {
+        "repo": "hynek/structlog",
+        "pr": 794,
+        "status": "unattributed",
+        "skip_details": "",
+        "exec_counts": {
+          "runner": "pytest",
+          "total": 903,
+          "passed": 866,
+          "failed": 0,
+          "errors": 0,
+          "skipped": 37
+        },
+        "more_skips_same_passes": "Earlier sampled PR #807 had 866 passed, 34 skipped"
+      },
+      {
+        "repo": "hynek/structlog",
+        "pr": 802,
+        "status": "unattributed",
+        "skip_details": "",
+        "exec_counts": {
+          "runner": "pytest",
+          "total": 897,
+          "passed": 863,
+          "failed": 0,
+          "errors": 0,
+          "skipped": 34
+        },
+        "more_skips_same_passes": "Earlier sampled PR #800 had 863 passed, 33 skipped"
+      },
+      {
+        "repo": "hynek/structlog",
+        "pr": 717,
+        "status": "changed_line",
+        "skip_details": "SKIPPED [2] tests/test_dev.py:686: Needs Rich.",
+        "exec_counts": {
+          "runner": "pytest",
+          "total": 858,
+          "passed": 827,
+          "failed": 0,
+          "errors": 0,
+          "skipped": 31
+        },
+        "more_skips_same_passes": "Earlier sampled PR #720 had 827 passed, 29 skipped"
+      }
+    ],
+    "note": "A green baseline does not establish that changed tests ran. Without Rich or better-exceptions, structlog can skip tests and still trigger V001. Only exec reports skip locations. Count changes cannot identify skipped tests. Keep all objections for human review under docs/benchmark.md."
+  },
   "rules": {
     "V001": 37,
     "P003": 5,

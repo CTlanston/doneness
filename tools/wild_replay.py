@@ -14,6 +14,7 @@ import time
 import tomllib
 from collections import Counter
 from collections.abc import Iterator
+from itertools import accumulate
 from pathlib import Path
 from typing import Any
 
@@ -622,11 +623,64 @@ def compare(a: Record, b: Record) -> Record:
     }
 
 
-def rows(projects: list[Record], out: Path) -> Iterator[tuple[Record, Record, Path, Record]]:
+def test_counts(doc: Record, gate: str) -> Record:
+    return doc.get("evidence", {}).get(gate, {}).get("tests") or {}
+
+
+def changed_test_skips(doc: Record) -> tuple[str, str]:
+    """Attribute only locations reported by pytest in the primary gate's exec output."""
+    changed = {
+        f["path"]: f.get("changed_lines", [])
+        for f in doc.get("scope", {}).get("files", [])
+        if isinstance(f, dict) and f.get("role") == "test"
+    }
+    tail = doc.get("evidence", {}).get("exec", {}).get("output_tail") or ""
+    overlaps, same_file = [], []
+    for line in tail.splitlines():
+        match = re.fullmatch(r"SKIPPED \[\d+\] (?:/src/|\./)?(.+?):(\d+):.*", line)
+        if not match or match[1] not in changed:
+            continue
+        if any(start <= int(match[2]) <= end for start, end in changed[match[1]]):
+            overlaps.append(line)
+        else:
+            same_file.append(line)
+    if overlaps:
+        return "changed_line", " | ".join(overlaps)
+    if same_file:
+        return "same_file_only", " | ".join(same_file)
+    skipped = test_counts(doc, "exec").get("skipped")
+    if skipped is None:
+        return "unknown", ""
+    return ("unattributed" if skipped else "none_reported"), ""
+
+
+def skip_comparison(doc: Record, earlier: Record, number: int) -> str:
+    # Consecutive sampled merges can have intervening changes. Never use this to attribute a skip.
+    current = test_counts(doc, "exec")
+    prior = test_counts(earlier, "exec")
+    if (
+        current.get("runner")
+        and current["runner"] == prior.get("runner")
+        and current.get("passed") is not None
+        and current["passed"] == prior.get("passed")
+        and current.get("skipped") is not None
+        and prior.get("skipped") is not None
+        and current["skipped"] > prior["skipped"]
+    ):
+        return f"Earlier sampled PR #{number} had {prior['passed']} passed, {prior['skipped']} skipped"
+    return ""
+
+
+def rows(projects: list[Record], out: Path) -> Iterator[tuple[Record, Record, Path, Record, str]]:
     for p in projects:
-        for pr in p["primary"]:
-            folder = location(out, p, pr)
-            yield p, pr, folder, read(folder / "primary.json").get("receipt", {})
+        primary = p["primary"]  # newest first
+        folders = [location(out, p, pr) for pr in primary]
+        docs = [read(folder / "primary.json").get("receipt", {}) for folder in folders]
+        for i, pr in enumerate(primary):
+            comparison = ""
+            if i + 1 < len(primary):
+                comparison = skip_comparison(docs[i], docs[i + 1], primary[i + 1]["pr_number"])
+            yield p, pr, folders[i], docs[i], comparison
 
 
 def link(p: Record, pr: Record) -> str:
@@ -645,15 +699,27 @@ def sheet(projects: list[Record], out: Path) -> None:
                 "rules",
                 "finding_fingerprints",
                 "evidence_summary",
+                "pr_number",
+                "receipt_path",
+                "reverted_files",
+                "exec_passed",
+                "exec_skipped",
+                "revert_passed",
+                "revert_skipped",
+                "changed_test_skip_status",
+                "skip_details",
+                "more_skips_same_passes",
                 "human_label",
                 "human_reason",
             ]
         )
-        for p, pr, _, doc in rows(projects, out):
+        for p, pr, folder, doc, comparison in rows(projects, out):
             if not doc or doc["summary"]["verdict"] == "DONE":
                 continue
             findings = doc["findings"]
             evidence = " | ".join(f"{f['rule']} {f['severity']} {f.get('file') or ''} {f['message']}" for f in findings)
+            execution = test_counts(doc, "exec")
+            revert = test_counts(doc, "revert")
             writer.writerow(
                 [
                     link(p, pr),
@@ -662,6 +728,15 @@ def sheet(projects: list[Record], out: Path) -> None:
                     " ".join(f["rule"] for f in findings),
                     " ".join(fingerprints(doc)),
                     evidence,
+                    pr["pr_number"],
+                    (folder / "primary.json").relative_to(out),
+                    " | ".join(doc.get("evidence", {}).get("revert", {}).get("reverted", [])),
+                    execution.get("passed"),
+                    execution.get("skipped"),
+                    revert.get("passed"),
+                    revert.get("skipped"),
+                    *changed_test_skips(doc),
+                    comparison,
                     "",
                     "",
                 ]
@@ -678,9 +753,12 @@ def report(projects: list[Record], out: Path) -> Record:
         )
     )
     by_project = {p["repo"]: {"green": 0, "valid": 0} for p in projects}
+    green_after_retries: Counter[int] = Counter()
+    skip_statuses: Counter[str] = Counter()
+    skip_details = []
     pairs = []
     repeats = []
-    for p, pr, folder, doc in rows(projects, out):
+    for p, pr, folder, doc, comparison in rows(projects, out):
         baseline = read(folder / "baseline.json")
         counts = by_project[p["repo"]]
         partial = paired(pr)
@@ -695,6 +773,8 @@ def report(projects: list[Record], out: Path) -> Record:
         else:
             totals["green"] += 1
             counts["green"] += 1
+            # Each explicit environment retry archives one broken baseline. Exclude flake checks and resumes.
+            green_after_retries[len(list(folder.glob("retry-broken-baselines-*/baseline.json")))] += 1
             if not doc:
                 totals["infra" if (folder / "primary.json").exists() else "missing"] += 1
         if doc and baseline.get("green"):
@@ -703,6 +783,20 @@ def report(projects: list[Record], out: Path) -> Record:
             verdicts[doc["summary"]["verdict"]] += 1
             rules.update(f["rule"] for f in doc["findings"])
             reasons.update(g["reason"] + ":" + g["severity"] for g in gaps(doc))
+            if doc["summary"]["verdict"] != "DONE":
+                status, details = changed_test_skips(doc)
+                skip_statuses[status] += 1
+                if status == "changed_line" or comparison:
+                    skip_details.append(
+                        {
+                            "repo": p["repo"],
+                            "pr": pr["pr_number"],
+                            "status": status,
+                            "skip_details": details,
+                            "exec_counts": test_counts(doc, "exec"),
+                            "more_skips_same_passes": comparison,
+                        }
+                    )
         if partial:
             other = read(folder / "paired.json")
             totals["paired_errors"] += int("error" in other)
@@ -726,11 +820,22 @@ def report(projects: list[Record], out: Path) -> Record:
     return dict(
         total=200,
         **totals,
+        cumulative_green_by_attempt=list(
+            accumulate(green_after_retries[i] for i in range(max(green_after_retries, default=0) + 1))
+        ),
         per_project=by_project,
         health=health,
         verdicts=verdicts,
         objections=objections,
         objections_per_200=objections / 200,
+        objection_skips={
+            "by_status": skip_statuses,
+            "changed_line_or_more_skips_same_passes": skip_details,
+            "note": "A green baseline does not establish that changed tests ran. "
+            "Without Rich or better-exceptions, structlog can skip tests and still trigger V001. "
+            "Only exec reports skip locations. Count changes cannot identify skipped tests. "
+            "Keep all objections for human review under docs/benchmark.md.",
+        },
         rules=rules,
         p003_functions=reasons,
         partial_share=totals["partial"] / 200,

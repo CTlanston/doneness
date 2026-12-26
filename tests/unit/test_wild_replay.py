@@ -351,6 +351,69 @@ build-backend = "setuptools.build_meta"
         self.assertFalse(wild.compare(a, b)["scope"])
         self.assertTrue(wild.compare(a, document(reason="cap"))["budget_variance"])
 
+    def test_skip_locations(self):
+        doc = document()
+        self.assertEqual(wild.changed_test_skips(doc), ("unknown", ""))
+        doc["scope"]["files"] = [
+            {"path": "tests/test_dev.py", "role": "test", "changed_lines": [[1, 1], [684, 713]]},
+            {"path": "src/dev.py", "role": "source", "changed_lines": [[684, 713]]},
+        ]
+        execution = {"tests": {"skipped": 0}}
+        doc["evidence"] = {"exec": execution, "revert": {"skipped": {"src/dev.py": "deleted"}}}
+        self.assertEqual(wild.changed_test_skips(doc), ("none_reported", ""))
+        execution["tests"]["skipped"] = 6
+        execution["output_tail"] = "SKIPPED [1] other/test_dev.py:686: unrelated\nSKIPPED [1] src/dev.py:686: source"
+        self.assertEqual(wild.changed_test_skips(doc), ("unattributed", ""))
+        nearby = "SKIPPED [1] tests/test_dev.py:672: Needs Rich."
+        execution["output_tail"] += "\n" + nearby
+        self.assertEqual(wild.changed_test_skips(doc), ("same_file_only", nearby))
+        first = "SKIPPED [2] /src/tests/test_dev.py:684: Needs Rich."
+        last = "SKIPPED [1] tests/test_dev.py:713: Needs better-exceptions."
+        execution["output_tail"] += f"\n{first}\n{last}"
+        self.assertEqual(wild.changed_test_skips(doc), ("changed_line", f"{first} | {last}"))
+
+    def test_skip_evidence_and_retries(self):
+        pr = wild.classify(self.repo, self.node())
+        primary = [dict(pr, pr_number=n, merge_strategy="squash") for n in (3, 2, 1)]
+        project = {"repo": "org/lib", "url": "https://example.invalid", "primary": primary}
+        skip = "SKIPPED [2] tests/test_dev.py:686: Needs Rich."
+        for i, item in enumerate(primary):
+            folder = wild.location(self.root, project, item)
+            for j in range(i):
+                wild.write(folder / f"retry-broken-baselines-{j}/baseline.json", {"green": False})
+            wild.write(folder / "baseline.json", {"green": True})
+            doc = document(["NOT_DONE", "UNPROVEN", "DONE"][i])
+            doc["scope"]["files"] = [{"path": "tests/test_dev.py", "role": "test", "changed_lines": [[684, 713]]}]
+            doc["evidence"] = {
+                "exec": {
+                    "tests": {"runner": "pytest", "passed": 827, "skipped": 32 - i},
+                    "output_tail": skip if i == 0 else "",
+                },
+                "revert": {"tests": {"passed": 820, "skipped": 33}, "reverted": ["src/dev.py"]},
+            }
+            wild.write(folder / "primary.json", {"receipt": doc})
+
+        report = wild.report([project], self.root)
+        self.assertEqual(report["cumulative_green_by_attempt"], [1, 2, 3])
+        self.assertEqual(report["objections"], 2)
+        self.assertEqual(report["objection_skips"]["by_status"], {"changed_line": 1, "unattributed": 1})
+        self.assertIn("Launch Gate 3 remains open", report["status"])
+        wild.sheet([project], self.root)
+        with self.assertRaises(FileExistsError):
+            wild.sheet([project], self.root)
+        with (self.root / "labels.csv").open() as stream:
+            direct, inferred = csv.DictReader(stream)
+        self.assertEqual(direct["changed_test_skip_status"], "changed_line")
+        self.assertEqual(direct["skip_details"], skip)
+        self.assertEqual(direct["reverted_files"], "src/dev.py")
+        self.assertTrue((self.root / direct["receipt_path"]).is_file())
+        self.assertEqual((direct["exec_skipped"], direct["revert_skipped"]), ("32", "33"))
+        self.assertEqual(inferred["changed_test_skip_status"], "unattributed")
+        self.assertEqual(inferred["skip_details"], "")
+        self.assertIn("#1 had 827 passed, 30 skipped", inferred["more_skips_same_passes"])
+        for row in (direct, inferred):
+            self.assertEqual((row["human_label"], row["human_reason"]), ("", ""))
+
     def test_accounting_and_sheet(self):
         pr = wild.classify(self.repo, self.node())
         projects = [
@@ -396,6 +459,8 @@ build-backend = "setuptools.build_meta"
         with path.open() as stream:
             rows = list(csv.DictReader(stream))
         self.assertEqual(len(rows), 180)
+        self.assertTrue(all(row["changed_test_skip_status"] == "unknown" for row in rows))
+        self.assertTrue(all(not row["more_skips_same_passes"] for row in rows))
         self.assertTrue(all(not row["human_label"] and not row["human_reason"] for row in rows))
 
         def baseline(i, j, green):
