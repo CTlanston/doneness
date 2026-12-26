@@ -1,0 +1,2 @@
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Editing."}]}}
+{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"Edited."}
