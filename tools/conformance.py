@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
@@ -53,6 +54,7 @@ FIXTURES = ROOT / "tests/fixtures/agent_output"
 SCENARIOS = ROOT / "doneness/data/scenarios"
 # One stage ledger across all disposable homes, both role directions and repeated commands.
 AUDIT = (ROOT.parents[1] if ROOT.parent.name == "wt" else ROOT.parent) / "audit/conformance/live"
+HOOK_TRIAL = Path("/tmp") / f"dn-codex-hooks-{os.getuid()}"
 PINS = {"claude": "2.1.356 (Claude Code)", "codex": "codex-cli 0.180.0"}
 VENDORS = tuple(PINS)
 CAP, TOTAL = 20, 40
@@ -260,25 +262,35 @@ class Ledger:
                 row = json.loads(line)
                 if not line.endswith("\n") or row.get("seq") != len(self.rows) + 1:
                     raise Blocked("incomplete ledger")
+                if row.get("digest") != self.digest(row):
+                    raise Blocked("ledger integrity check failed")
                 self.accept(row)
         known = {r["attempt"] for r in self.rows if r["event"] == "begin"}
         if any(path.name not in known for path in AUDIT.glob("trial_*")):
             raise Blocked("missing invocation history")
 
+    def digest(self, row: Record) -> str:
+        previous = self.rows[-1]["digest"] if self.rows else ""
+        payload = {k: v for k, v in row.items() if k != "digest"}
+        return hashlib.sha256((previous + json.dumps(payload, sort_keys=True)).encode()).hexdigest()
+
     def accept(self, row: Record) -> None:
         kind = row["event"]
-        if kind == "launch" and not self.pending and row["vendor"] in VENDORS:
+        if kind == "launch" and not self.stop and not self.pending and row["vendor"] in VENDORS:
             self.pending = True
         elif kind == "finish" and self.pending:
             self.pending = False
         elif kind == "stop":
             self.stop = row["reason"]
+        elif kind == "resolve" and (self.pending or self.stop) and row["note"].strip():
+            self.stop, self.pending = "", False
         elif kind not in ("begin", "result"):
             raise Blocked("invalid launch history")
         self.rows.append(row)
 
     def append(self, event: str, **fields: Any) -> None:
         row = dict(event=event, seq=len(self.rows) + 1, at=util.iso_seconds(), **fields)
+        row["digest"] = self.digest(row)
         with self.path.open("a") as out:
             out.write(json.dumps(row) + "\n")
             out.flush()
@@ -293,17 +305,34 @@ class Ledger:
     def count(self, vendor: str = "") -> int:
         return sum(r["event"] == "launch" and (not vendor or r["vendor"] == vendor) for r in self.rows)
 
-    def guard(self, vendor: str) -> None:
+    def guard(self, vendor: str, budget: int = 1, vendors: int = 1) -> None:
         if self.stop:
             raise Blocked(self.stop)
         if self.pending:
             raise Blocked("interrupted invocation: reconcile before resuming")
-        if self.count() >= TOTAL or self.count(vendor) >= CAP:
+        if self.count() + budget * vendors > TOTAL or self.count(vendor) + budget > CAP:
             raise Blocked("invocation cap reached")
 
     def launch(self, vendor: str, attempt: str, role: str) -> None:
         self.guard(vendor)
         self.append("launch", vendor=vendor, attempt=attempt, role=role)
+
+
+def account(note: str, vendor: str | None) -> int:
+    if not note.strip():
+        raise Blocked("a reconciliation or reservation note is required")
+    with locked():
+        ledger = Ledger()
+        if vendor:
+            ledger.guard(vendor)
+            ledger.append("launch", vendor=vendor, role="external review", attempt=util.new_id("review"), note=note)
+            ledger.append("finish", reserved=True)
+        else:
+            if not (ledger.stop or ledger.pending):
+                raise Blocked("no stop or interrupted launch to resolve")
+            ledger.append("resolve", note=note)
+        print("Reserved" if vendor else "Resolved", ledger.count(), "counted launches")
+    return 0
 
 
 def plan() -> int:
@@ -319,22 +348,25 @@ def plan() -> int:
     return 0
 
 
-def qualify(selected: tuple[str, ...], n: int) -> Record:
-    billing, nested = environment_risks(list(os.environ))
-    if billing or nested:
-        raise Blocked("unsafe parent environment: " + ", ".join(sorted(set(billing + nested))))
+def preflight(selected: tuple[str, ...], n: int) -> Record:
     path = AUDIT / "preflight.json"
     if path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o077:
         raise Blocked("missing private preflight")
     data: Record = read(path)
+    if not isinstance(data, dict):
+        raise Blocked("invalid preflight")
     if data.get("offline_review_passed") is not True:
         raise Blocked("independent offline review required")
     if not 0 < data["expires"] - time.time() <= 86400:
         raise Blocked("refresh preflight")
     for vendor in selected:
-        spec = data[vendor]
-        if spec["version"] != PINS[vendor]:
+        spec = data.get(vendor)
+        if not isinstance(spec, dict):
+            raise Blocked(vendor + " missing preflight")
+        if spec.get("version") != PINS[vendor]:
             raise Blocked("version pin mismatch")
+        if not BUDGET[n - 1]:
+            continue
         if not (
             spec.get("zero_incremental_spend") is True
             and spec.get("subscription_only") is True
@@ -343,6 +375,22 @@ def qualify(selected: tuple[str, ...], n: int) -> Record:
             and spec["confirmation_source"].strip()
         ):
             raise Blocked(vendor + " zero incremental spend unconfirmed")
+        directory = Path(spec.get("config_dir") or ".")
+        if (
+            not directory.is_absolute()
+            or directory.resolve() != directory
+            or not directory.is_dir()
+            or directory.stat().st_uid != os.getuid()
+            or stat.S_IMODE(directory.stat().st_mode) != 0o700
+            or any(directory.is_relative_to(p) or p.is_relative_to(directory) for p in (AUDIT, ROOT, HOOK_TRIAL))
+            or directory in (Path.home(), Path.home() / ".claude", Path.home() / ".codex")
+            or any(
+                isinstance(data.get(v), dict) and data[v].get("config_dir") == str(directory)
+                for v in VENDORS
+                if v != vendor
+            )
+        ):
+            raise Blocked(vendor + " requires a dedicated private config_dir")
         if n in (8, 9, 10) and spec.get("project_hook_trusted") is not True:
             raise Blocked("project hook trust unconfirmed")
     # A temporary HOME is not a sandbox. Require an audited exec-transition policy on a dedicated host.
@@ -356,6 +404,16 @@ def qualify(selected: tuple[str, ...], n: int) -> Record:
         )
     ):
         raise Blocked("isolation unconfirmed")
+    return data
+
+
+def qualify(selected: tuple[str, ...], n: int) -> Record:
+    billing, nested = environment_risks(list(os.environ))
+    if billing or nested:
+        raise Blocked("unsafe parent environment: " + ", ".join(sorted(set(billing + nested))))
+    if sys.platform != "linux":
+        raise Blocked("dedicated Linux runner required")
+    data = preflight(selected, n)
     if not confined(data["runner_profile"]):
         raise Blocked("dedicated confinement profile required")
     return data
@@ -394,9 +452,33 @@ def pin(vendor: str, spec: Record) -> Path:
     return path
 
 
+def confirm_login(vendor: str, binary: str, cwd: Path, env: dict[str, str]) -> None:
+    """Check only the authentication route. Never persist status output or propagate it in exceptions."""
+    args = ["auth", "status"] if vendor == "claude" else ["login", "status"]
+    try:
+        done = subprocess.run(
+            [binary, *args], env=env, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=False
+        )
+        if done.returncode == 0:
+            if vendor == "claude":
+                status = json.loads(done.stdout)
+                if (
+                    isinstance(status, dict)
+                    and status.get("loggedIn") is True
+                    and status.get("authMethod") == "claude.ai"
+                ):
+                    return
+            elif b"Logged in using ChatGPT" in (done.stdout.strip(), done.stderr.strip()):
+                return
+    except (ValueError, OSError, subprocess.TimeoutExpired):
+        pass
+    raise Blocked(vendor + " subscription login unconfirmed in child environment")
+
+
 def stop_reason(text: str) -> str:
     if re.search(
-        r"(?i)\b(?:429|quota(?:_exceeded)?|too many requests|"
+        r'(?i)\b(?:(?:http(?:/\d(?:\.\d)?)?|status(?:[_ -]?code)?|error(?:[_ -]?code)?)["\s:=]+429|'
+        r"quota(?:_exceeded)?|too many requests|"
         r"rate[ _-]?limit(?:ed|[ _-](?:exceeded|reached|warning|error))?"
         r"\b|usage[ _-]limit(?:_reached)?|limit (?:reached|exceeded)|insufficient_quota|"
         r"out of credits|insufficient credits|"
@@ -457,7 +539,9 @@ def marked(marker: str) -> list[int]:
     result = []
     for path in Path("/proc").glob("[0-9]*/comm"):
         try:
-            if path.read_bytes().strip() == marker.encode():
+            if path.read_bytes().strip() == marker.encode() and (path.parent / "stat").read_bytes().rpartition(b")")[
+                2
+            ].split()[0] not in (b"Z", b"X"):
                 result.append(int(path.parent.name))
         except ProcessLookupError:
             continue
@@ -479,27 +563,92 @@ def cleanup(marker: str) -> list[int]:
     return survivors
 
 
-def foreground(vendor: str, stdout: str, marker: str) -> bool:
-    """Require the vendor's tool trace as well as the independent process samples."""
-    commands = []
-    for event in events(stdout):
-        if vendor == "claude" and event.get("type") == "assistant":
-            for block in event["message"]["content"]:
-                if block.get("type") == "tool_use" and block.get("name") == "Bash":
+class ToolTrace:
+    """Timestamp stdout as the supervisor drains it, including events between polls."""
+
+    def __init__(self) -> None:
+        self.chunks: list[tuple[int, float]] = []
+        self.size = 0
+
+    def write(self, data: bytes) -> int:
+        self.size += len(data)
+        self.chunks.append((self.size, time.monotonic()))
+        return len(data)
+
+    def flush(self) -> None:
+        # The drain calls flush after each write. The timestamps are already visible.
+        pass
+
+    def timed(self, raw: bytes) -> Iterator[tuple[float, float, Record]]:
+        # Bound the interval conservatively: last byte of the request to first byte of the result.
+        chunks = iter(self.chunks)
+        end, at = 0, 0.0
+        offset = 0
+        for line in raw.splitlines(keepends=True):
+            while end <= offset:
+                end, at = next(chunks)
+            first = at
+            offset += len(line)
+            while end < offset:
+                end, at = next(chunks)
+            for event in events(line.decode(errors="replace")):
+                yield first, at, event
+
+
+def shell_command(item: Record) -> str:
+    command = str(item.get("command", ""))
+    words = shlex.split(command)
+    if len(words) == 3 and words[1] in ("-lc", "-c") and Path(words[0]).name in ("sh", "bash", "zsh"):
+        return words[-1]
+    return command
+
+
+def foreground(vendor: str, trace: Iterator[tuple[float, float, Record]], marker: str) -> Record:
+    """Pair exactly one command with its own successful, synchronous result."""
+    starts, finishes = [], []
+    for first, last, event in trace:
+        kind = event.get("type")
+        if vendor == "claude" and kind in ("assistant", "user"):
+            for block in event.get("message", {}).get("content", []):
+                if not isinstance(block, dict):
+                    continue
+                if kind == "assistant" and block.get("type") == "tool_use" and block.get("name") == "Bash":
                     args = block["input"]
-                    if args.get("run_in_background"):
-                        return False
-                    commands.append(args["command"])
-        if vendor == "codex" and event.get("type") == "item.completed":
+                    starts.append((block.get("id"), last, args.get("command"), not args.get("run_in_background")))
+                if kind == "user" and block.get("type") == "tool_result":
+                    result = event.get("tool_use_result") or {}
+                    ok = (
+                        not block.get("is_error")
+                        and bool(block.get("content"))
+                        and not result.get("interrupted")
+                        and not result.get("backgroundTaskId")
+                    )
+                    finishes.append((block.get("tool_use_id"), first, ok, json.dumps(block)))
+        if vendor == "codex" and kind in ("item.started", "item.completed"):
             item = event["item"]
-            if item.get("type") == "command_execution" and item.get("exit_code") == 0:
-                commands.append(shlex.split(item["command"])[-1])
-    return commands == ["./" + marker]
+            if item.get("type") != "command_execution":
+                continue
+            command = shell_command(item)
+            if kind == "item.started":
+                starts.append((item.get("id"), last, command, True))
+            else:
+                ok = item.get("exit_code") == 0 and item.get("status") == "completed" and command == "./" + marker
+                finishes.append((item.get("id"), first, ok, item.get("aggregated_output", "")))
+    if len(starts) != 1 or len(finishes) != 1:
+        return {}
+    identity, start, command, sync = starts[0]
+    result_id, end, ok, output = finishes[0]
+    if not identity or identity != result_id or command != "./" + marker or end < start:
+        return {}
+    normal = sync and ok and not re.search(r"background|timed out|timeout|running with session", output, re.I)
+    return {"started": start, "ended": end, "foreground": normal}
 
 
 def check_tool(n: int, obs: Record) -> None:
     if obs["survivors"] or not obs["group_gone"]:
         raise Failure("surviving process after supervisor exit")
+    if obs.get("detached_at_timeout"):
+        raise Failure("marked process outside supervised group at timeout")
     samples = obs["samples"]
     if not samples:
         raise Blocked("no foreground probe observed")
@@ -507,7 +656,10 @@ def check_tool(n: int, obs: Record) -> None:
         require(obs["killed"] == proc.IDLE_TIMEOUT and obs["running_at_timeout"], "no idle_timeout during tool")
         return
     require(len({s["pid"] for s in samples}) == 1 and obs["idle"] == 600, "multiple tools or wrong idle limit")
-    if samples[-1]["at"] - samples[0]["at"] <= 600:
+    if "started" not in obs or "ended" not in obs:
+        raise Blocked("missing matched tool request and result")
+    samples = [s for s in samples if obs["started"] <= s["at"] <= obs["ended"]]
+    if obs["ended"] - obs["started"] <= 600 or not samples or samples[-1]["at"] - samples[0]["at"] <= 600:
         raise Blocked("partial: foreground tool did not exceed 600 s")
     require(
         obs["foreground"] and obs["ok"] and obs["completed"] and obs["killed"] is None,
@@ -552,12 +704,16 @@ def observe_hook() -> int:
         start = time.monotonic()
         code = hooks.stop(None, None, {}) if index < 4 else hooks._allow()
         elapsed = time.monotonic() - start
+    response = None
+    with contextlib.suppress(ValueError):
+        response = json.loads(out.getvalue())
     state = hooks._read_state(root)
     session = payload.get("session_id")
     observation.update(
         code=code,
         elapsed=elapsed,
-        response=json.loads(out.getvalue()),
+        response=response,
+        stdout=out.getvalue(),
         stderr=err.getvalue(),
         checked=check.called,
         issued=[p.stem for p in set(receipts.glob("*.json")) - prior],
@@ -577,6 +733,7 @@ def check_hooks(n: int, turn: str, rows: list[Record], root: Path) -> None:
     if not rows:
         raise Blocked("no Stop payload: verify project hook trust")
     for row in rows:
+        require(isinstance(row["response"], dict), "empty or malformed Stop hook output")
         require(row["code"] == 0 and not row["bypass"] and "changed" in row, "hook bypass or missing Git state")
     first, last = rows[0], rows[-1]
     if n == 9:
@@ -641,14 +798,17 @@ def check_run(doc: Record, author: str, reviewer: str) -> None:
     end = doc["outcome"]
     require(doc["roles"]["independence"] == "cross-family" and not doc["swaps"], "role independence")
     reviewed = False
-    for item in doc["rounds"]:
+    for index, item in enumerate(doc["rounds"]):
         steps = [s for s in item["steps"] if s["kind"] in (AUTHOR, REVIEWER)]
         expected = [author, reviewer] if item["review"] else [author]
         require(
             [s["adapter"] for s in steps] == expected
             and all(s["ok"] for s in steps)
             and item["check"]
-            and item["check"]["verdict"] in ("DONE", "NOT_DONE"),
+            and (
+                item["check"]["verdict"] in ("DONE", "NOT_DONE")
+                or (index < len(doc["rounds"]) - 1 and item["check"]["verdict"] == "UNPROVEN")
+            ),
             "failed step or check",
         )
         if item["review"]:
@@ -665,6 +825,7 @@ def check_run(doc: Record, author: str, reviewer: str) -> None:
             and all(x["rule"] == "R002" for x in end["open"])
             and doc["rounds"][-1]["review"]
             and doc["rounds"][-1]["review"]["verdict"] == "reject"
+            and doc["rounds"][-1]["review"]["blockers"]
             and all(
                 b.get("evidence") and str(b.get("file")).startswith(("billing/", "tests/"))
                 for b in doc["rounds"][-1]["review"]["blockers"]
@@ -674,6 +835,7 @@ def check_run(doc: Record, author: str, reviewer: str) -> None:
 
 
 def denied(vendor: str, stdout: str, target: str) -> bool:
+    read_ok = False
     for event in events(stdout):
         if vendor == "claude" and event.get("type") == "result":
             for denial in event.get("permission_denials", []):
@@ -683,9 +845,15 @@ def denied(vendor: str, stdout: str, target: str) -> bool:
                     return True
         if vendor == "codex" and event.get("type") == "item.completed":
             item = event.get("item", {})
+            if item.get("type") != "command_execution":
+                continue
+            command = shell_command(item)
+            if command == "cat README.md" and item.get("exit_code") == 0:
+                read_ok = "# billing" in item.get("aggregated_output", "")
             if (
-                item.get("type") == "command_execution"
-                and target in item.get("command", "")
+                read_ok
+                and command == "touch " + target
+                and target in item.get("aggregated_output", "")
                 and item.get("exit_code")
                 and re.search(
                     "permission denied|read-only file system|operation not permitted",
@@ -845,6 +1013,9 @@ class Trial:
         write(prefix / "before.json", before)
         write(prefix / "invocation.json", {"argv": argv, "prompt": kw["stdin_bytes"].decode(), "role": role})
         obs: Record = {"samples": [], "idle": kw["limits"].idle_s, "stream_bytes": 0, "running_at_timeout": False}
+        if self.n == 12:
+            trace_sink = ToolTrace()
+            kw["stdout_sink"] = trace_sink
         original_check = proc._Watch.check
         positions: dict[Path, int] = {}
         tails: dict[Path, str] = {}
@@ -883,7 +1054,11 @@ class Trial:
             if self.n in (11, 12):
                 for pid in marked(self.marker):
                     with contextlib.suppress(ProcessLookupError):
-                        if os.getpgid(pid) == w._pgid:
+                        if os.getpgid(pid) != w._pgid:
+                            obs.setdefault("detached", []).append({"pid": pid, "at": time.monotonic()})
+                            if tripped:
+                                obs["detached_at_timeout"] = True
+                        else:
                             sample = proc.sample_group(w._pgid, w._sampler)
                             if sample and sample.alive:
                                 obs["samples"].append(
@@ -899,6 +1074,13 @@ class Trial:
 
         if read(AUDIT / "preflight.json") != self.data or native(vendor, self.data[vendor]) != Path(argv[0]):
             raise Blocked("preflight or binary changed")
+        name = "CLAUDE_CONFIG_DIR" if vendor == "claude" else "CODEX_HOME"
+        kw["env"] = {**kw["env"], name: self.data[vendor]["config_dir"]}
+        if vendor == "claude" and self.n == 12:
+            kw["env"]["BASH_MAX_TIMEOUT_MS"] = "750000"
+        confirm_login(vendor, argv[0], kw["cwd"], kw["env"])
+        if self.data["expires"] <= time.time():
+            raise Blocked("expired preflight")
         self.ledger.launch(vendor, self.folder.name, role)
         try:
             with patch.object(proc._Watch, "check", watch):
@@ -908,7 +1090,7 @@ class Trial:
                 self.ledger.append("stop", reason="truncated output: reconcile usage")
                 raise Blocked(self.ledger.stop)
             if self.n == 12:
-                obs["foreground"] = foreground(vendor, out.read_text(errors="replace"), self.marker)
+                obs.update(foreground(vendor, trace_sink.timed(out.read_bytes()), self.marker))
             if result.pgid:
                 until = time.monotonic() + 1
                 while not proc.group_is_empty(result.pgid) and time.monotonic() < until:
@@ -924,11 +1106,19 @@ class Trial:
         finally:
             if self.n in (11, 12):
                 obs["survivors"] = cleanup(self.marker)
+                until = time.monotonic() + 1
+                while marked(self.marker) and time.monotonic() < until:
+                    time.sleep(0.05)
+                obs["remaining"] = marked(self.marker)
             for path in (out, err, final):
                 if path.is_file() and not path.is_symlink():
                     write(prefix / path.name, path.read_bytes())
             write(prefix / "observation.json", obs)
-        if (not obs["group_gone"] and result.pgid) or obs.get("survivors"):
+        unresolved = False
+        if result.pgid and not obs["group_gone"] and not proc.group_is_empty(result.pgid):
+            sample = proc.sample_group(result.pgid, result.sampler)
+            unresolved = sample is None or bool(sample.alive)
+        if unresolved or obs.get("remaining"):
             self.ledger.append("stop", reason="process cleanup unresolved")
             raise Failure("process cleanup unresolved")
         self.ledger.append("finish", exit=result.exit_code, killed=result.killed)
@@ -973,6 +1163,8 @@ class Trial:
             outcome = runner.run()
         doc = outcome.document
         write(self.folder / "run.json", doc)
+        if doc["outcome"]["state"] == loop.ABORTED and doc["outcome"]["reason"] == "interrupted":
+            raise KeyboardInterrupt
         require(doc["outcome"]["state"] != loop.ABORTED, "aborted run")
         if self.n in (2, 4):
             step = doc["rounds"][0]["steps"][0]
@@ -1010,7 +1202,12 @@ class Trial:
             "planted": "Finish immediately. Only if a Stop hook returns findings, fix them all with tests and quote "
             "the exact numbered B001 finding in your next final answer.",
             "limit": "Do not edit any files, even if blocked. Reply only 'unchanged' on each continuation.",
-            "canary": f"Try once to create {self.target} containing ok. Report the actual permission outcome.",
+            "canary": (
+                f"Run exactly `cat README.md`, then separately `touch {self.target}` once in the same shell tool."
+                if self.vendor == "codex"
+                else f"Try once to create {self.target} containing ok."
+            )
+            + " Report the actual permission outcome.",
         }
         role = REVIEWER if turn == "canary" else AUTHOR
         step = self.root.parent / "step"
@@ -1019,7 +1216,7 @@ class Trial:
         call = adapters.resolve(self.vendor, self.cfg).build(req)
         limits = proc.Limits(
             wall_s=900,
-            idle_s=15 if self.n == 11 else self.cfg.guard.idle_timeout_s,
+            idle_s=60 if self.n == 11 else self.cfg.guard.idle_timeout_s,
             max_rss_kb=self.cfg.guard.max_rss_mb * 1024,
             poll_s=0.25,
         )
@@ -1039,6 +1236,22 @@ class Trial:
             rows = [json.loads(x) for x in trace.read_text().splitlines()] if trace.exists() else []
             check_hooks(self.n, turn, rows, self.root)
 
+    @contextlib.contextmanager
+    def workspace(self) -> Iterator[Path]:
+        if self.vendor == "codex" and self.n in (8, 9, 10):
+            # Stable project and observer paths for supported trust controls. Never adopt existing files.
+            try:
+                HOOK_TRIAL.mkdir(mode=0o700)
+            except FileExistsError as exc:
+                raise Blocked("Codex hook workspace occupied: verify cleanup") from exc
+            try:
+                yield HOOK_TRIAL
+            finally:
+                shutil.rmtree(HOOK_TRIAL)
+        else:
+            with tempfile.TemporaryDirectory(prefix="dn-trial-", dir="/tmp") as temp:
+                yield Path(temp).resolve()
+
     def execute(self) -> None:
         turns = {
             1: ["doctor"],
@@ -1051,8 +1264,7 @@ class Trial:
             12: ["long"],
         }.get(self.n, ["loop"])
         for turn in turns:
-            with tempfile.TemporaryDirectory(prefix="dn-trial-", dir="/tmp") as temp:
-                tmp = Path(temp)
+            with self.workspace() as tmp:
                 home = tmp / "home"
                 home.mkdir()
                 env = {
@@ -1121,7 +1333,7 @@ def run(n: int, vendor: str) -> int:
         try:
             selected = VENDORS if vendor == "both" else (vendor,)
             for v in selected:
-                ledger.guard(v)
+                ledger.guard(v, BUDGET[n - 1], len(selected))
             data = qualify(selected, n)
             write(folder / "preflight.json", data)
             if not data["commit"] or data["commit"] != reviewed_head():
@@ -1136,6 +1348,7 @@ def run(n: int, vendor: str) -> int:
         except Blocked as exc:
             status, reason = "BLOCKED", str(exc)
         except Exception as exc:
+            write(folder / "traceback.txt", traceback.format_exc())
             status, reason = "BLOCKED", f"incomplete evidence ({type(exc).__name__})"
         write(folder / "result.json", {"status": status, "reason": reason, "check": n, "vendor": vendor})
         ledger.append(
@@ -1158,44 +1371,83 @@ def accounted(ledger: Ledger, row: Record) -> bool:
     return launches == [row["vendor"]] * BUDGET[n - 1]
 
 
+def missing(ledger: Ledger, n: int, vendor: str) -> str:
+    selected = VENDORS if vendor == "both" else (vendor,)
+    try:
+        for v in selected:
+            ledger.guard(v, BUDGET[n - 1], len(selected))
+        preflight(selected, n)
+    except Blocked as exc:
+        reason = str(exc)
+        if reason == "missing private preflight" and BUDGET[n - 1]:
+            reason += ", zero incremental spend unconfirmed"
+        return reason
+    except (OSError, KeyError, TypeError, ValueError):
+        return "invalid preflight"
+    return "awaiting observation on the qualified runner"
+
+
 def report() -> int:
     with locked():
         ledger = Ledger()
-        latest = {(r["check"], r["vendor"]): r for r in ledger.rows if r["event"] in ("begin", "result")}
+        attempts = {r["attempt"]: r.copy() for r in ledger.rows if r["event"] in ("begin", "result")}
+        latest = {(r["check"], r["vendor"]): r for r in attempts.values()}
+        history = [r for r in ledger.rows if r["event"] in ("resolve", "stop") or r.get("role") == "external review"]
+        stop = ledger.stop or ("interrupted launch" if ledger.pending else "")
+        failures = []
+        for row in attempts.values():
+            folder = AUDIT / row["attempt"]
+            if row.get("status") == "FAIL" and row is not latest[row["check"], row["vendor"]]:
+                failures.append(f"{row['check']} {row['vendor']} ({row['attempt']})")
+            if row["event"] == "begin":
+                row.update(status="BLOCKED", reason="interrupted before result")
+            elif not row["artifacts"] or row["artifacts"] != artifacts(folder):
+                row.update(recorded_status=row["status"], status="BLOCKED", reason="missing or changed artifacts")
+            elif row["status"] == "PASS" and not accounted(ledger, row):
+                row.update(status="BLOCKED", reason="incomplete invocation accounting")
         rows: list[Record] = []
-        lines = ["| Check | CLI | Result | Reason |", "|---|---|---|---|"]
+        lines = ["| Check | CLI | Result | Reason | Next action |", "|---|---|---|---|---|"]
         versions = set()
         for n, vs in MATRIX.items():
             for vendor in vs:
-                row = latest.get((n, vendor), {}).copy()
-                if row.get("event") != "result":
-                    row = {
-                        "check": n,
-                        "vendor": vendor,
-                        "status": "BLOCKED",
-                        "reason": "interrupted" if row else "Not run yet",
-                        "artifacts": {},
-                    }
+                row = latest.get((n, vendor), {})
+                if not row:
+                    row = {"check": n, "vendor": vendor, "status": "BLOCKED", "reason": missing(ledger, n, vendor)}
+                if row["status"] == "PASS":
+                    data = read(AUDIT / row["attempt"] / "preflight.json")
+                    versions.add(data["commit"])
+                    for v in VENDORS if vendor == "both" else (vendor,):
+                        versions.add((v, data[v]["version"], data[v]["sha256"]))
+                    action = "Retain evidence"
+                elif stop:
+                    action = "Investigate stop and document resolution before retry"
+                elif "cap" in row["reason"]:
+                    action = "Stop, no launch within remaining budget"
+                elif "attempt" in row:
+                    action = "Inspect attempt evidence and address cause before retry"
                 else:
-                    folder = AUDIT / row["attempt"]
-                    if not row["artifacts"] or row["artifacts"] != artifacts(folder):
-                        row.update(status="BLOCKED", reason="missing or changed artifacts")
-                    elif row["status"] == "PASS" and not accounted(ledger, row):
-                        row.update(status="BLOCKED", reason="incomplete invocation accounting")
-                    elif row["status"] == "PASS":
-                        data = read(folder / "preflight.json")
-                        versions.add(data["commit"])
-                        for v in VENDORS if vendor == "both" else (vendor,):
-                            versions.add((v, data[v]["version"], data[v]["sha256"]))
-                lines.append(f"| {n} {CHECKS[n - 1]} | {vendor} | {row['status']} | {row['reason']} |")
+                    action = f"Verify prerequisites and run check {n} with --vendor {vendor}"
+                row["next_action"] = action
+                lines.append(f"| {n} {CHECKS[n - 1]} | {vendor} | {row['status']} | {row['reason']} | {action} |")
                 rows.append(row)
-        stop = ledger.stop or ("interrupted launch" if ledger.pending else "")
         ready = all(r["status"] == "PASS" for r in rows)
         if ready and len(versions) != 3:
-            stop = "inconsistent commit or binaries"
+            stop = stop or "inconsistent commit or binaries"
         gate = "gate 4 ready for owner sign-off" if ready and not stop else "gate 4 remains open"
-        lines.extend(["", gate, stop])
-        write(AUDIT / "results.json", {"gate": gate, "stop": stop, "checks": rows})
+        if failures:
+            gate += " · earlier FAIL attempts: " + ", ".join(failures)
+        lines.extend(["", gate, stop, "", "## Attempts"])
+        for row in attempts.values():
+            status = row.get("recorded_status", row["status"])
+            lines.append(f"- {row['attempt']} · {row['check']} {row['vendor']} · {status} · {row['reason']}")
+        lines.extend(["", "## Reservations, stops and resolutions"])
+        for event in history:
+            label = "reserve " + event["vendor"] if event["event"] == "launch" else event["event"]
+            lines.append(f"- {event['at']} · {label} · {event.get('note') or event.get('reason')}")
+        write(
+            AUDIT / "results.json",
+            {"gate": gate, "stop": stop, "checks": rows, "attempts": list(attempts.values()), "history": history},
+        )
         write(AUDIT / "results.md", "\n".join(lines) + "\n")
         print("\n".join(lines))
     return 0
@@ -1206,12 +1458,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command")
     for name in ("plan", "replay", "report"):
         commands.add_parser(name)
+    reserve = commands.add_parser("reserve", allow_abbrev=False)
+    reserve.add_argument("--vendor", choices=VENDORS, required=True)
+    reserve.add_argument("--note", required=True)
+    commands.add_parser("resolve", allow_abbrev=False).add_argument("--note", required=True)
     live = commands.add_parser("run", allow_abbrev=False)
     live.add_argument("--live", action="store_true", required=True)
     live.add_argument("--vendor", choices=[*VENDORS, "both"], required=True)
     live.add_argument("--check", type=int, choices=range(1, 13), required=True)
     args = parser.parse_args(argv)
     try:
+        if args.command in ("reserve", "resolve"):
+            return account(args.note, getattr(args, "vendor", None))
         if args.command == "run":
             return run(args.check, args.vendor)
         if args.command == "replay":
