@@ -1,0 +1,160 @@
+{
+  "total": 200,
+  "green": 200,
+  "infra": 0,
+  "broken": 0,
+  "flaky": 0,
+  "missing": 0,
+  "valid": 200,
+  "partial": 0,
+  "paired_errors": 0,
+  "repeat_errors": 0,
+  "per_project": {
+    "pallets/jinja": {
+      "green": 40,
+      "valid": 40
+    },
+    "hynek/structlog": {
+      "green": 40,
+      "valid": 40
+    },
+    "jd/tenacity": {
+      "green": 40,
+      "valid": 40
+    },
+    "more-itertools/more-itertools": {
+      "green": 40,
+      "valid": 40
+    },
+    "pytest-dev/pluggy": {
+      "green": 40,
+      "valid": 40
+    }
+  },
+  "health": {
+    "green": true,
+    "valid": true
+  },
+  "verdicts": {
+    "DONE": 150,
+    "NOT_DONE": 38,
+    "UNPROVEN": 12
+  },
+  "objections": 50,
+  "objections_per_200": 0.25,
+  "rules": {
+    "V001": 37,
+    "P003": 5,
+    "W002": 4,
+    "P002": 29,
+    "T003": 2,
+    "T001": 13,
+    "P004": 2,
+    "T007": 49,
+    "V002": 5,
+    "W001": 1,
+    "T004": 5,
+    "P005": 2,
+    "B002": 3,
+    "P001": 1,
+    "B001": 2,
+    "B004": 2
+  },
+  "p003_functions": {
+    "cap:info": 189
+  },
+  "partial_share": 0.0,
+  "paired": [],
+  "repeatability": {
+    "expected": 10,
+    "compared": 10,
+    "verdict": 10,
+    "scope": 10,
+    "fingerprints": 10,
+    "p003_variance": 0,
+    "budget_variance": 0,
+    "details": [
+      {
+        "commit": "https://github.com/pallets/jinja/commit/05f5d74849f8b65d28e1f36e349c2da10061d413",
+        "verdict": true,
+        "scope": true,
+        "fingerprints": true,
+        "p003_variance": false,
+        "budget_variance": false
+      },
+      {
+        "commit": "https://github.com/pallets/jinja/commit/5c8a10522421270f66376a24ec8e0d6812bc4b14",
+        "verdict": true,
+        "scope": true,
+        "fingerprints": true,
+        "p003_variance": false,
+        "budget_variance": false
+      },
+      {
+        "commit": "https://github.com/hynek/structlog/commit/19c4f21059e853114efa7a93b6e675d93bf7934e",
+        "verdict": true,
+        "scope": true,
+        "fingerprints": true,
+        "p003_variance": false,
+        "budget_variance": false
+      },
+      {
+        "commit": "https://github.com/hynek/structlog/commit/addf622407a9343333bbd5c4e26be788e1aad3b8",
+        "verdict": true,
+        "scope": true,
+        "fingerprints": true,
+        "p003_variance": false,
+        "budget_variance": false
+      },
+      {
+        "commit": "https://github.com/jd/tenacity/commit/b6201eceedfc719e996dcbc3f6c17f21011fb236",
+        "verdict": true,
+        "scope": true,
+        "fingerprints": true,
+        "p003_variance": false,
+        "budget_variance": false
+      },
+      {
+        "commit": "https://github.com/jd/tenacity/commit/44eaefbbd0ec89fca573a1fffd55d149ac29cca9",
+        "verdict": true,
+        "scope": true,
+        "fingerprints": true,
+        "p003_variance": false,
+        "budget_variance": false
+      },
+      {
+        "commit": "https://github.com/more-itertools/more-itertools/commit/dee080e17b6f9130c3e381f49578caa258e08a36",
+        "verdict": true,
+        "scope": true,
+        "fingerprints": true,
+        "p003_variance": false,
+        "budget_variance": false
+      },
+      {
+        "commit": "https://github.com/more-itertools/more-itertools/commit/4ebeea3e569388911a0bec740092f3cf996d79f3",
+        "verdict": true,
+        "scope": true,
+        "fingerprints": true,
+        "p003_variance": false,
+        "budget_variance": false
+      },
+      {
+        "commit": "https://github.com/pytest-dev/pluggy/commit/0484f3b0ac17c056a1ddcb0edf1cde924146b63f",
+        "verdict": true,
+        "scope": true,
+        "fingerprints": true,
+        "p003_variance": false,
+        "budget_variance": false
+      },
+      {
+        "commit": "https://github.com/pytest-dev/pluggy/commit/735edb0ab69fdd6c4940606e693c098e93583afb",
+        "verdict": true,
+        "scope": true,
+        "fingerprints": true,
+        "p003_variance": false,
+        "budget_variance": false
+      }
+    ]
+  },
+  "status": "awaiting human labels — Launch Gate 3 remains open"
+}
