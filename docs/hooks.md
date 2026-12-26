@@ -40,12 +40,15 @@ Receipt: .doneness/receipts/rcpt_20270112T091501Z_7f3a9c21.md
 | the message takes back what was held against it | is judged again |
 | `DONE` | may stop |
 | `NOT DONE` | goes on, with the findings as its instruction |
-| `UNPROVEN` | may stop; you see a line on standard error. `block_on_unproven` changes that, except when only time was missing (`P003`) |
+| `UNPROVEN` | may stop by default, with a message on standard error. See `block_on_unproven` below. |
 | blocked three times in this turn | may stop; you see a line on standard error |
 | the check takes too long | may stop; nothing is concluded |
 | the project is not in git, or has no commit | may stop |
 | another doneness command is running here, or the agent runs under `doneness run` | may stop |
 | doneness itself fails | may stop; the error is on standard error |
+
+With `block_on_unproven`, an `UNPROVEN` verdict blocks unless every gap is `P003`. Examples include probes that ran
+out of time, a missing or failed parser, and inconclusive JavaScript or TypeScript probes.
 
 An agent is never trapped, and a broken hook never blocks.
 

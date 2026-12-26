@@ -79,6 +79,8 @@ you do not know like a script from somebody you do not know.
 - **`change_kind`** is `behavior` or `refactor`. Its source is `default`, `explicit` if a flag or the config said it, or
   `same-code` if nothing but comments, docstrings or layout of source files changed and nobody made a claim.
 - **`scope.base`** is the commit that the change was compared with. For `--base REV` that is the merge base with `REV`.
+- **`scope.functions`** counts functions in scope, including those skipped by the probes. It is `null` if a source
+  file needed for the count could not be indexed.
 - **A statement in `claim.assertions`** is `confirmed`, `refuted` by a test run, `doubtful` if it does not fit what this
   check saw, or `unverifiable`.
 - **There are no floats.** Times are in milliseconds and sizes in bytes or kilobytes, so the text of a receipt has one
