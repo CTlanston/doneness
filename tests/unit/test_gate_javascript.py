@@ -49,6 +49,68 @@ class ParsedGates(IsolatedCase):
     def setUpClass(cls):
         require_node()
 
+    def test_unimplemented_methods_are_gaps_without_indexing_other_files(self):
+        project = self.workspace({"consumer.js": "const db = new Repo();"})
+        project.commit()
+        project.write(
+            {
+                "lib.js": 'class Repo { save() { throw new Error("not implemented"); } }',
+                "lib.ts": 'class Sink { noop(): void { throw "Not Implemented"; } }',
+            }
+        )
+        ctx = project.context(base="HEAD")
+        result = stubs.run(ctx)
+        self.assertEqual(
+            [(f.rule, f.symbol, f.severity, f.evidence["form"]) for f in result.findings],
+            [("B001", "Repo.save", "gap", "not-implemented"), ("B001", "Sink.noop", "gap", "not-implemented")],
+        )
+        self.assertIsNone(ctx.cached_index("consumer.js"))
+
+    def test_only_literal_value_checks_count_as_constant_assertions(self):
+        project = self.workspace(
+            {
+                "a.test.ts": """test('guard', () => { if (bad) assert.fail("unexpected result"); });
+test('custom', () => assert.valid("example"));
+test('snapshot', () => expect("example").toMatchSnapshot());
+test('constant', () => assert.strict.equal(1, 1));
+"""
+            }
+        )
+        result = tautology.run(project.context(everything=True))
+        self.assertEqual(result.stats["tests"], 4)
+        self.assertEqual([(f.rule, f.symbol) for f in result.findings], [("T002", "constant")])
+
+    def test_skipped_functions_are_reported_only_when_touched(self):
+        before = """const existing = debounce(() => old());
+module.exports = { add(x) {
+  return x;
+} };
+"""
+        project = self.workspace({"lib.js": before})
+        project.commit()
+        project.write(
+            {
+                "lib.js": before.replace("return x;", "return x + 1;")
+                + """const Box = class { open() {} };
+class Repo { [key]() { save(); } }
+const delayed = debounce(() => run());
+"""
+            }
+        )
+        for required, severity in ((False, "info"), (True, "gap")):
+            with self.subTest(required=required):
+                ctx = project.context(base="HEAD", placebo={"require_full": required})
+                ctx.baseline = report(PASS)
+                ctx.results["exec"] = GateResult("exec")
+                result = placebo.run(ctx)
+                (finding,) = result.findings
+                self.assertEqual((finding.rule, finding.severity, result.test_runs), ("P003", severity, 0))
+                self.assertEqual((result.stats["candidates"], result.stats["unprobed"]), (4, 4))
+                self.assertEqual(
+                    [(e["line"], e["reason"]) for e in finding.evidence["functions"]],
+                    [(2, "object-method"), (5, "anonymous-class"), (6, "computed-key"), (7, "unbound-function")],
+                )
+
     def test_stubs_and_constant_returns(self):
         project = self.workspace(
             {

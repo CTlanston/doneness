@@ -6,7 +6,7 @@ import shutil
 from unittest import mock
 
 from doneness import util
-from tests.helpers import IsolatedCase, run_cli, run_cli_subprocess
+from tests.helpers import REPO, IsolatedCase, run_cli, run_cli_subprocess
 from tests.unit.test_langs_node import require_node
 
 CONFIG = "[guard]\nmin_free_mb = 0\n"
@@ -52,6 +52,18 @@ class WithoutNode(IsolatedCase):
         self.assertEqual(
             [(f["rule"], f["file"], f["evidence"]["reason"]) for f in gaps], [("P003", "sum.mts", "node-missing")]
         )
+
+
+class NodeCorpus(IsolatedCase):
+    @classmethod
+    def setUpClass(cls):
+        require_node()
+
+    def test_every_js_case_ends_as_expected(self):
+        corpus = REPO / "doneness/data/corpus-js"
+        code, out, err = run_cli(["bench", "--corpus", str(corpus), "--check"], self.tmp)
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("bench --check: 19/19 cases as expected", out)
 
 
 class NodeExperiments(IsolatedCase):
@@ -115,6 +127,16 @@ class NodeExperiments(IsolatedCase):
         self.assertEqual(probe["result"], "verified")
         (attempt,) = probe["runs"]
         self.assertEqual((attempt["mutant"], attempt["outcome"]), ("A", "killed"))
+
+    def test_receipt_counts_skipped_functions_alongside_verified_ones(self):
+        self.project.write({"sum.mts": SOURCE + b"export const ops = { increment(x: number) { return x + 1; } };\n"})
+        self.suite("assert.equal(total(1), 2);")
+        document = self.check(0, "DONE")
+        self.assertEqual(document["scope"]["functions"], 2)
+        self.assertEqual(document["evidence"]["placebo"]["stats"]["verified"], 1)
+        (finding,) = document["findings"]
+        self.assertEqual((finding["rule"], finding["severity"]), ("P003", "info"))
+        self.assertEqual(finding["evidence"]["functions"][0]["symbol"], "increment")
 
     def test_undefined_can_be_the_right_answer(self):
         self.project.write({"sum.mts": "export const total = (x: number) => (x || undefined) as number | undefined;"})

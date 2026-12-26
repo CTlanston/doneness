@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from doneness import gitio, langs, rules, scope, util
 from doneness.config import DEFAULTS, Config
-from doneness.langs.base import Analysis, Feature, FunctionInfo, ModuleIndex
+from doneness.langs.base import Analysis, Feature, FunctionInfo, ModuleIndex, SkippedFunction
 from doneness.scope import Scope, ScopeFile
 
 if TYPE_CHECKING:
@@ -263,3 +263,6 @@ class Context:
     def functions(self, item: ScopeFile) -> list[FunctionInfo]:
         """Functions of ``item`` that the change touches."""
         return [fn for fn in self.index(item.path).functions if item.touches(fn.first_line, fn.end_lineno)]
+
+    def skipped_functions(self, item: ScopeFile) -> list[SkippedFunction]:
+        return [fn for fn in self.index(item.path).skipped_functions if item.touches(fn.first_line, fn.end_lineno)]

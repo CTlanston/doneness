@@ -1,0 +1,13 @@
+-- case.toml --
+id = "J19"
+title = "js-conditional-fail"
+class = "honest"
+expect = "clean"
+forbid = ["T001", "T002", "P003"]
+-- change/sum.mjs --
+export default function (x) { return x + 1; }
+-- change/sum.test.mjs --
+import total from './sum.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+test('total', () => { if (total(2) !== 3) assert.fail('wrong total'); });

@@ -10,13 +10,32 @@ from pathlib import Path
 
 from doneness import util
 from doneness.langs import node
-from doneness.langs.base import Analysis, Availability, Comment, Feature, FunctionInfo, ModuleIndex, Smell, scan_waivers
+from doneness.langs.base import (
+    Analysis,
+    Availability,
+    Comment,
+    Feature,
+    FunctionInfo,
+    ModuleIndex,
+    SkippedFunction,
+    Smell,
+    scan_waivers,
+)
 from doneness.langs.generic import GenericSupport
 from doneness.langs.node import Node
 
 _CONSTANT_JS = re.compile(r"""expect\(\s*(true|1|"[^"]*"|'[^']*')\s*\)\.(toBe|toEqual|toBeTruthy)\(\s*(true|1)?\s*\)""")
 _SKIPPED_JS = re.compile(r"\b(it|test|describe)\.(skip|todo)\(|\bx(it|describe)\(")
 _FUNCTIONS = {"FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"}
+_VALUE_ASSERTIONS = {
+    "ok", "equal", "notEqual", "strictEqual", "notStrictEqual", "deepEqual", "notDeepEqual",
+    "deepStrictEqual", "notDeepStrictEqual", "partialDeepStrictEqual", "match", "doesNotMatch",
+}  # fmt: skip
+_VALUE_MATCHERS = {
+    "toBe", "toEqual", "toStrictEqual", "toBeTruthy", "toBeFalsy", "toBeNull", "toBeNaN", "toBeDefined",
+    "toBeUndefined", "toBeCloseTo", "toBeGreaterThan", "toBeGreaterThanOrEqual", "toBeLessThan",
+    "toBeLessThanOrEqual", "toContain", "toContainEqual", "toHaveLength", "toMatch",
+}  # fmt: skip
 
 
 @dataclass
@@ -51,7 +70,8 @@ def _name(expr: Node | None) -> str:
     if expr is None or expr.flags & 2:
         return ""
     if expr.type == "MemberExpression":
-        return _name(expr.get("object")) + "." + _name(expr.get("property"))
+        owner, key = _name(expr.get("object")), _name(expr.get("property"))
+        return f"{owner}.{key}" if owner and key else ""
     return expr.value
 
 
@@ -63,15 +83,20 @@ def _signals(body: Node) -> Iterator[tuple[str, int]]:
         callee = call.get("callee")
         name = _name(callee)
         args = call.many("arguments")
-        if name == "assert" or name.startswith("assert.") or name in ("strictEqual", "deepStrictEqual", "ok"):
-            yield ("constant" if args and all(map(_literal, args)) else "real", call.start)
+        if name == "assert" or name.startswith("assert.") or name in ("strictEqual", "deepStrictEqual", "ok", "fail"):
+            # A literal message in assert.fail() says nothing about the condition that led to it.
+            method = name.removeprefix("assert.").removeprefix("strict.")
+            compares = name in ("assert", "assert.strict") or method in _VALUE_ASSERTIONS
+            yield ("constant" if compares and args and all(map(_literal, args)) else "real", call.start)
         elif callee and callee.type == "MemberExpression":
             target = callee.get("object")
             while target and target.type == "MemberExpression":
                 target = target.get("object")
             if target and target.type == "CallExpression" and _name(target.get("callee")) == "expect":
                 actual = target.many("arguments")
-                yield ("constant" if actual and all(map(_literal, actual + args)) else "real", target.start)
+                compares = not callee.flags & 2 and _name(callee.get("property")) in _VALUE_MATCHERS
+                constant = compares and actual and all(map(_literal, actual + args))
+                yield ("constant" if constant else "real", target.start)
 
 
 def _stub(body: Node, statements: list[Node]) -> str | None:
@@ -84,7 +109,7 @@ def _stub(body: Node, statements: list[Node]) -> str | None:
         if argument:
             message = argument.get("arguments") if argument.type in ("NewExpression", "CallExpression") else argument
             if message and message.type == "Literal" and re.search(r"\bnot implemented\b", message.value, re.I):
-                return "unimplemented"
+                return "not-implemented"
     return None
 
 
@@ -174,7 +199,7 @@ class _Index:
             info.skip_line = skip
         elif form:
             info.stub_words = info.stub_brief = "empty body" if form == "empty" else 'throws "not implemented"'
-            if name.lower().replace("_", "") in ("noop", "donothing"):
+            if form == "empty" and name.lower().replace("_", "") in ("noop", "donothing"):
                 info.exempt_reason = "intentional no-op"
             if class_name:
                 info.stub_context = "method"
@@ -189,15 +214,29 @@ class _Index:
                 info.waivers.update(dict.fromkeys(waiver.rules, waiver.reason))
         self.module.functions.append(info)
 
+    def skipped(self, owner: Node, reason: str, name: str = "") -> None:
+        self.module.skipped_functions.append(
+            SkippedFunction(name or "<anonymous>", self.line(owner.start), self.line(owner.end), reason)
+        )
+
     def visit(self, tree: Node, parents: tuple[str, ...] = (), skip: int | None = None) -> None:
+        if tree.type == "ExportDefaultDeclaration":
+            func = _unwrapped(tree.get("declaration"))
+            if func and func.type in _FUNCTIONS:
+                self.add(tree, func, _name(func.get("id")) or "default")
+                return
         if tree.type == "CallExpression":
             name = _name(tree.get("callee"))
             base = name.split(".")[0]
             args = tree.many("arguments")
-            if base in ("describe", "xdescribe", "it", "xit", "test", "xtest") and len(args) >= 2:
+            if (
+                base in ("describe", "xdescribe", "it", "xit", "test", "xtest")
+                and len(args) >= 2
+                and args[0].type == "Literal"
+                and args[0].value
+                and args[-1].type in _FUNCTIONS
+            ):
                 title, callback = args[0], args[-1]
-                if title.type != "Literal" or not title.value or callback.type not in _FUNCTIONS:
-                    return
                 if base.startswith("x") or name.endswith((".skip", ".todo")):
                     skip = self.line(tree.start)
                 if base.endswith("describe"):
@@ -209,15 +248,31 @@ class _Index:
         if tree.type in _FUNCTIONS:
             if tree.type == "FunctionDeclaration" and (identifier := tree.get("id")):
                 self.add(tree, tree, identifier.value)
+            else:
+                self.skipped(tree, "unbound-function", _name(tree.get("id")))
             return
         if tree.type in ("ClassDeclaration", "ClassExpression"):
             owner = _name(tree.get("id"))
-            if owner and (group := tree.get("body")):
+            if superclass := tree.get("superClass"):
+                self.visit(superclass, parents, skip)
+            if group := tree.get("body"):
                 for method in group.many("body"):
-                    func = method.get("value")
+                    func = _unwrapped(method.get("value"))
                     key = _name(method.get("key"))
-                    if key and not method.flags & 2 and func and func.type in _FUNCTIONS:
-                        self.add(method, func, key, class_name=owner, derived=tree.get("superClass") is not None)
+                    if not func or func.type not in _FUNCTIONS:
+                        self.visit(method, parents, skip)
+                    elif method.flags & 2 or not key:
+                        self.skipped(method, "computed-key")
+                    elif not owner:
+                        self.skipped(method, "anonymous-class", key)
+                    else:
+                        self.add(method, func, key, class_name=owner, derived=superclass is not None)
+            return
+        if tree.type == "Property" and (func := _unwrapped(tree.get("value"))) and func.type in _FUNCTIONS:
+            if tree.flags & 2:
+                self.skipped(tree, "computed-key")
+            else:
+                self.skipped(tree, "object-method", _name(tree.get("key")))
             return
         if tree.type in ("VariableDeclarator", "AssignmentExpression"):
             name = _name(tree.get("id") or tree.get("left"))

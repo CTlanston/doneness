@@ -53,6 +53,16 @@ there.
 
 - **It runs your tests.** `check` executes the project's test command, and does so several times, with the rights of
   whoever starts it. Treat a repository you do not trust as you would before running `make` in it.
+- **JS/TS parsing depends on a trusted Node 24.x executable.** Keep `PATH` under your control. The parser rejects
+  Node paths inside the workspace, including links that resolve there. It starts the packaged helper directly in
+  a temporary directory outside the workspace, with an empty environment so `NODE_OPTIONS` and `NODE_PATH` cannot
+  inject startup code or modules. Source arrives on standard input. The helper parses text without importing or
+  executing the project's code.
+- **The helper uses `--expose-internals`** to reach Node's bundled Acorn parser and uses `node:module` to strip
+  TypeScript types. That internal API can change. The helper checks its parser at startup, and a missing or
+  incompatible parser leaves a `P003` gap. Node runs with `--permission` and read access granted to the helper file.
+  Global module search paths, native add-ons and code generation from strings are disabled. The supervisor limits
+  time, memory and output. These restrictions apply to parsing only. Test commands still run with your permissions.
 - **`replay` runs the command that the receipt names.** It refuses a receipt that does not match its digest. But the
   digest only shows that a receipt is consistent, not who wrote it. Treat one from a stranger like a script from a
   stranger.

@@ -118,9 +118,20 @@ class FunctionInfo:
     shadows_type: bool = False  # the name "type" means something else inside this function
 
 
+@dataclass(frozen=True)
+class SkippedFunction:
+    """A function we can locate but cannot analyse independently."""
+
+    name: str
+    first_line: int
+    end_lineno: int
+    reason: str
+
+
 @dataclass
 class ModuleIndex:
     functions: list[FunctionInfo] = field(default_factory=list)
+    skipped_functions: list[SkippedFunction] = field(default_factory=list)
     imports: list[str] = field(default_factory=list)  # dotted names, relative ones already resolved
     has_main_guard: bool = False
     classes: dict[str, ClassInfo] = field(default_factory=dict)

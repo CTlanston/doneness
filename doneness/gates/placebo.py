@@ -56,6 +56,10 @@ def _select(ctx: Context) -> _Selection:
         index = ctx.index(item.path)
         if index.state != "ok" or index.unprobeable == "declaration-only":
             continue
+        for skipped in ctx.skipped_functions(item):
+            chosen.left_out.append(
+                {"file": item.path, "symbol": skipped.name, "line": skipped.first_line, "reason": skipped.reason}
+            )
         for fn in ctx.functions(item):
             if fn.stub_form is not None or fn.body_span is None or fn.name in options.exclude_names:
                 continue
@@ -213,7 +217,7 @@ _FINDINGS = {
 
 
 def _report_unprobed(ctx: Context, result: GateResult, left: list[dict[str, Any]]) -> None:
-    """P003, once for the functions that the time was too short for, and once for all others.
+    """Report inconclusive probes, time limits and other omissions separately.
 
     Which functions the cap leaves out is the same on every machine, so that is only a note. How far the time goes is
     not. A slow machine may find out less than a fast one, but it must not say DONE because of it.
@@ -259,16 +263,16 @@ def run(ctx: Context) -> GateResult:
         if index.state != "ok" and index.unprobeable != "declaration-only":
             result.findings.append(ctx.analysis_finding(item.path, index))
     candidates, left = chosen.candidates, list(chosen.left_out)
-    if not candidates:
+    if not candidates and not left:
         result.skipped = "no-candidates"
-        _report_unprobed(ctx, result, left)
         return result
 
     started = time.monotonic()
     lab = _Lab(ctx)
-    result.error = lab.calibrate()
+    # Even if all changed functions were skipped, report their count without starting a test run.
+    result.error = lab.calibrate() if candidates else None
     probes: list[dict[str, Any]] = []
-    if result.error is None and lab.baseline_s > options.budget_s:
+    if candidates and result.error is None and lab.baseline_s > options.budget_s:
         result.skipped = "budget"
         left += [candidate.describe("budget") for candidate in candidates]
     elif result.error is None:

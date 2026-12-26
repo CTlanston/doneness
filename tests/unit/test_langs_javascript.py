@@ -42,6 +42,23 @@ class LanguageFacts(unittest.TestCase):
     def setUpClass(cls):
         require_node()
 
+    def test_default_exports_keep_their_bodies_and_any_declared_name(self):
+        cases = [
+            ("a.mjs", b"export default function (x) { return x; }", "default", b" return x; "),
+            ("b.ts", b"export default (x: number) => x + 1;", "default", b"x + 1"),
+            ("c.js", b"export default (x => x);", "default", b"x"),
+            ("d.js", b"export default function sum(x) { return x; }", "sum", b" return x; "),
+        ]
+        indexes = JS.index_many([(path, data) for path, data, _, _ in cases])
+        for index, (path, data, name, body) in zip(indexes, cases, strict=True):
+            with self.subTest(path=path):
+                (fn,) = index.functions
+                self.assertEqual(index.skipped_functions, [])
+                self.assertEqual((fn.qualname, fn.kind), (name, "value"))
+                start, end = fn.body_span
+                self.assertEqual(data[start:end], body)
+                self.assertEqual(set(JS.mutants(fn)), {"A", "B", "C"})
+
     def test_all_mutants_parse_at_original_byte_offsets(self):
         data = (
             "\ufeff// 🍋\r\nconst re=/[{}]/; const big=4n;\r\n"

@@ -5,6 +5,7 @@ to honest work, and what to do then.
 
 - [What "verified" means](#what-verified-means)
 - [What it does not see](#what-it-does-not-see)
+- [JavaScript and TypeScript](#javascript-and-typescript)
 - [When it objects to honest work](#when-it-objects-to-honest-work)
 - [Waivers](#waivers)
 - [Slow, flaky and expensive tests](#slow-flaky-and-expensive-tests)
@@ -25,15 +26,35 @@ its test can check the wrong value.
   that the program never uses goes unnoticed when its module is imported somewhere. Case F27 is a documented miss.
 - **The wrong thing, built well.** `check` does not know the task. It can tell that `apply_tax` works as tested, not
   that the task asked for a discount.
-- **Code outside of functions.** Statements at module level, class attributes and lambdas are not probed on their own. A
+- **Code outside of functions.** Module-level statements and Python lambdas are not probed on their own. A
   nested function counts as part of the one around it.
-- **Other languages in depth.** Without Python there are no placebo probes, no stub rules and no import graph. The test
-  run, the revert probe, claims, wording and governance work for any language.
+- **Other languages in depth.** Stub checks and placebo probes cover Python, JavaScript and erasable TypeScript.
+  Only Python has an import graph. The test run, revert probe, claims, wording and governance work for any language.
 - **Files that are not code.** Data, SQL, templates, settings, a dependency in `pyproject.toml`, another version of a
   submodule: the tests run with them, but no gate looks at what changed there, and no probe takes it away. A pull
   request that only raises a rate in `rates.json` is `DONE` once the tests pass, even if none of them notices. To have a
   person look at such a file, list it in `check.protected`; then every edit to it blocks (`G003`).
 - **An attack on the tool.** See the [trust model](../SECURITY.md#trust-model).
+
+## JavaScript and TypeScript
+
+Use Node 24.x on `PATH` outside the project. The parser reads UTF-8 `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` and `.cts`
+files. It strips erasable types without type checking. Declaration files have no bodies to probe. If the parser is
+missing, incompatible or fails, a change that needs it gets a `P003` gap, even for a test-only edit. An otherwise
+passing check ends `UNPROVEN`. A receipt shows `null` for the function count when the source could not be analysed.
+
+The probe handles function declarations, directly assigned functions and arrows, anonymous default exports and
+methods with simple names on named classes. It counts touched object-literal methods, methods on anonymous classes,
+computed keys and wrapped callbacks separately and lists them under `P003`. These are notes by default, as are
+unsupported files such as JSX, TSX and TypeScript with enums. Set `check.placebo.require_full` or pass
+`--require-full-probe` to make them gaps. A derived constructor is a gap because replacing its body can remove
+the required call to `super()`.
+
+Use Jest, Vitest or `node --test --test-reporter=tap --test-isolation=none` for the probe command. A failing run
+needs evidence of an assertion failure or the specific exception injected by the probe. A passing run needs
+comparable test counts. Mocha summaries and non-TAP Node output can give test counts without enough evidence to
+judge the probe. Compilation and loading errors, timeouts, truncated output and runs with no active tests also
+leave a `P003` gap. Use `check.placebo.test_cmd` to select a different command just for the probes.
 
 ## When it objects to honest work
 
@@ -112,7 +133,8 @@ Every rule has a one-line meaning in [rules.md](rules.md). Some take more:
 
 - **`T002`, constant assertions.** Only comparisons whose outcome is known count: literals, a value compared with
   itself, `len(x) >= 0`. A helper such as `assert_valid(1, 2)` is unknown, so it is taken for a real assertion, and so
-  are two calls of the same function.
+  are two calls of the same function. In JS/TS, `assert.fail("wrong result")` counts as a real assertion even
+  when the message is a literal.
 - **`T006`, swallowed assertions.** A `try` in a loop that retries is fine if something after it can still fail.
 - **`T007`, removed tests.** A test that moved to another changed test file is not removed.
 - **`B001`, stubs.** An empty body can be finished work, and often the file alone does not tell. So only one form
@@ -128,8 +150,10 @@ Every rule has a one-line meaning in [rules.md](rules.md). Some take more:
   | a fallback in an `if` or a `try`, a step of a migration | warning | warning |
   | any other, so a plain function | blocks | blocks |
 
-  A new callback that is empty on purpose still blocks, unless its name says so. To get the strict rule back everywhere,
-  set `B001 = "block"` in `[check.severity]`.
+  The table describes Python. In JS/TS a new empty method or assigned arrow gets a warning. A new method that
+  throws `new Error("not implemented")` leaves a gap, just like `raise NotImplementedError`. A new plain function
+  declaration with either an empty body or that throw blocks. To get the strict rule everywhere, set
+  `B001 = "block"` in `[check.severity]`.
 - **`W001`, orphans.** A mention in a config file counts, for example a console script in `pyproject.toml`. Migrations,
   management commands, `docs`, `examples`, `scripts`, `bin` and `tools` are not judged.
 - **`C002` to `C004`, claims.** They read prose with patterns, so they never block. For `C003` the file has to be the

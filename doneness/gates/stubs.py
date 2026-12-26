@@ -31,12 +31,13 @@ _READINGS = {
 
 def _overridden_in(ctx: Context, origin: str, fn: FunctionInfo) -> str | None:
     """Path of a class that inherits from the stub's class and implements the method, if there is one."""
-    if fn.class_name is None:
+    language = langs.for_path(origin)
+    if fn.class_name is None or "modules" not in language.features:
         return None
     mentions = re.compile(rb"\b" + re.escape(fn.class_name.encode()) + rb"\b")
     for path in ctx.files:
         if (
-            langs.for_path(path) is not langs.for_path(origin)
+            langs.for_path(path) is not language
             or not langs.tier(path)
             or not mentions.search(util.read_bytes(ctx.root / path) or b"")
         ):

@@ -98,7 +98,7 @@ def build(check: verify.Check, receipt_id: str) -> Document:
         if index is None or index.state != "ok":
             functions = None
             break
-        functions = (functions or 0) + len(ctx.functions(item))
+        functions = (functions or 0) + len(ctx.functions(item)) + len(ctx.skipped_functions(item))
     findings = check.findings
     count = {word: sum(f.severity == word and not f.waived for f in findings) for word in rules.SEVERITIES}
     document: Document = {

@@ -4,6 +4,24 @@ Every release has the same three headings, because users ask two questions first
 it no longer complain about? Versions follow [Semantic Versioning](https://semver.org); while the major version is 0,
 a minor release may add rules or raise a default severity.
 
+## 0.2.0-dev [Unreleased]
+
+### Catches more
+
+- JavaScript and erasable TypeScript now get stub checks, test analysis and placebo probes. This includes anonymous
+  default exports. A new method that throws “not implemented” leaves a `B001` gap.
+- A missing parser or an inconclusive probe leaves a `P003` gap. Unsupported syntax and skipped function forms are
+  reported as notes by default and become gaps with `--require-full-probe`.
+
+### Complains less
+
+- A conditional `assert.fail("message")` counts as a real assertion. Its literal message no longer triggers `T002`.
+
+### Other
+
+- JS/TS analysis uses Node 24.x. Probes can attribute results from Jest, Vitest and the TAP reporter of `node:test`.
+  Run the separate benchmark with `doneness bench --corpus doneness/data/corpus-js --check` from a checkout.
+
 ## [0.1.0] - Unreleased
 
 The first release.
@@ -57,8 +75,7 @@ The first release.
 
 ### Not in 0.1.0
 
-- Placebo probes and static rules for languages other than Python. Go, Rust, TypeScript, Swift and others get the test
-  run, the revert probe, claim checking and governance.
+- In 0.1.0, only Python had placebo probes and syntax-tree checks. JavaScript and TypeScript support starts in 0.2.
 - Reachability between functions. A tested function that nothing calls goes unnoticed if its module is imported.
 - Choosing the tests that a probe has to run. Every probe runs the whole probe command.
 - Resuming an interrupted `run`, SARIF output, signed receipts, and Windows (WSL works).
