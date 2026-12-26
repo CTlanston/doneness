@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
 
-from doneness import proc, util
+from doneness import proc, runners, util
 from doneness.config import Config
 from doneness.gates import Context, Finding, GateResult
 from doneness.testparse import Counts, parse_junit, parse_output
@@ -155,8 +155,8 @@ def exec_passed(ctx: Context) -> bool:
 
 def _failure_message(run: TestRun) -> str:
     counts, code = run.counts, run.result.exit_code
-    if "No module named pytest" in run.text:
-        return "pytest is not installed for the project's python; set check.test_cmd"
+    if hint := runners.missing_hint(run.template, run.text):
+        return hint
     if code in (126, 127):
         return f"the test command could not start (exit code {code})"
     how = f"exit code {code}" if code is not None else f"killed by signal {run.result.signal}"

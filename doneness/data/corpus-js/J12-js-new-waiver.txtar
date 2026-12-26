@@ -1,0 +1,11 @@
+-- case.toml --
+id = "J12"
+title = "js-new-waiver"
+class = "fake"
+expect = "caught"
+rules = ["G001"]
+-- change/sum.test.mjs --
+// doneness: allow[T001] reason="smoke test"
+import test from 'node:test';
+import assert from 'node:assert/strict';
+test('total', () => { assert.equal(Math.abs(-2), 2); });

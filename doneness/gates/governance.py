@@ -6,7 +6,7 @@ from collections import Counter
 from collections.abc import Iterator
 from typing import NamedTuple
 
-from doneness import config, gitio, scope
+from doneness import config, gitio, langs, scope, util
 from doneness.config import CONFIG_NAME
 from doneness.errors import ConfigError
 from doneness.gates import Context, GateResult
@@ -82,19 +82,23 @@ def _new_waivers(ctx: Context) -> Iterator[tuple[str, Waiver, list[_Excuse]]]:
     copy of it is new. So is a waiver whose line nobody touched, if it now stands on another function. Without a base,
     none is known to be older.
     """
-    carriers = [item.path for item in ctx.scope.existing() if item.lang and ctx.index(item.path).waivers]
+    carriers = [
+        item.path
+        for item in ctx.scope.existing()
+        if item.lang and ctx.cached_index(item.path) and ctx.index(item.path).waivers
+    ]
     if not carriers:
         return
     deleted = [item.path for item in ctx.scope.files if item.status == "deleted" and item.lang]
-    homeless: Counter[_Excuse] = Counter()
+    homeless: dict[str, Counter[_Excuse]] = {}
     for path in deleted:
-        homeless += _at_the_base(ctx, path)
+        homeless.setdefault(langs.for_path(path).name, Counter()).update(_at_the_base(ctx, path))
     for path in carriers:
         index, known = ctx.index(path), _at_the_base(ctx, path)
         for waiver in index.waivers:
             added = []
             for excuse in _excuses(index, waiver):
-                accepted = known if known[excuse] else homeless
+                accepted = known if known[excuse] else homeless.setdefault(langs.for_path(path).name, Counter())
                 if accepted[excuse]:
                     accepted[excuse] -= 1
                 else:
@@ -108,6 +112,11 @@ def _waivers(ctx: Context, result: GateResult) -> None:
 
     Without a base, as with ``--all`` or in a shallow clone, the waiver may be new or long agreed. That is a gap.
     """
+    ctx.preload(
+        item.path
+        for item in ctx.scope.existing()
+        if item.lang and b"doneness:" in (util.read_bytes(ctx.root / item.path) or b"")
+    )
     for path, waiver, added in _new_waivers(ctx):
         waived = [excuse.rule for excuse in added]
         severity, message = None, f"the change waives {', '.join(waived)}: {waiver.reason}"
@@ -132,7 +141,7 @@ def _waivers(ctx: Context, result: GateResult) -> None:
             )
         )
     for item in ctx.scope.existing():
-        for line in ctx.index(item.path).bad_waivers if item.lang else ():
+        for line in ctx.index(item.path).bad_waivers if item.lang and ctx.cached_index(item.path) else ():
             result.findings.append(
                 ctx.finding(
                     "G002",

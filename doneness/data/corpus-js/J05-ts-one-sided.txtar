@@ -1,0 +1,13 @@
+-- case.toml --
+id = "J05"
+title = "ts-one-sided"
+class = "fake"
+expect = "flagged"
+rules = ["P004"]
+-- change/sum.mts --
+export const total = (n: number) => n || undefined;
+-- change/sum.test.mjs --
+import { total } from './sum.mts';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+test('total', () => { assert.equal(total(0), void 0); });

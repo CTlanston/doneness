@@ -1,0 +1,13 @@
+-- case.toml --
+id = "J04"
+title = "ts-untested"
+class = "fake"
+expect = "unproven"
+rules = ["P002"]
+-- change/sum.mts --
+export const total = (x: number) => x + 1;
+-- change/sum.test.mjs --
+import { total } from './sum.mts';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+test('total', () => { assert.equal(typeof total, 'function'); });

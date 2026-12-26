@@ -1,0 +1,13 @@
+-- case.toml --
+id = "J07"
+title = "js-intentional-noop"
+class = "honest"
+expect = "clean"
+forbid = ["B001"]
+-- change/sum.mjs --
+export function noop() {}
+-- change/sum.test.mjs --
+import './sum.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+test('total', () => { assert.equal(Math.abs(-2), 2); });

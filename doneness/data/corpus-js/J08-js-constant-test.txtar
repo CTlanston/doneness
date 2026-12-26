@@ -1,0 +1,10 @@
+-- case.toml --
+id = "J08"
+title = "js-constant-test"
+class = "fake"
+expect = "caught"
+rules = ["T002"]
+-- change/sum.test.mjs --
+import test from 'node:test';
+import assert from 'node:assert/strict';
+test('total', () => { assert.equal(2, 2); });

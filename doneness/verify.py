@@ -107,6 +107,8 @@ def _waiver_reason(ctx: Context, finding: Finding) -> str | None:
     if finding.gate in rules.NOT_WAIVABLE_GATES or not finding.file:
         return None
     index = ctx.index(finding.file)
+    if index.state != "ok":
+        return None
     for fn in index.functions:
         if fn.qualname == finding.symbol and fn.lineno == finding.line and finding.rule in fn.waivers:
             return fn.waivers[finding.rule]
@@ -183,6 +185,16 @@ def verify(ctx: Context, options: Options, *, kind_source: str = "default") -> C
         reason = _not_run(name, options, ctx.results, ctx)
         ctx.results[name] = GateResult(name, skipped=reason) if reason else _run_gate(name, ctx)
     check = Check(ctx, [ctx.results[name] for name in GATES], kind_source)
+    # Test-only changes also require proof, even if there are no placebo candidates.
+    if check.gate("tautology").skipped not in ("flag", "not-selected"):
+        for item in ctx.scope.files:
+            if item.role != "test":
+                continue
+            for base in (False, True):
+                index = ctx.cached_index(item.path, base=base)
+                if index and index.state != "ok" and index.unprobeable != "declaration-only":
+                    check.add(ctx.analysis_finding(item.path, index, base=base))
+                    break
     if not ctx.scope.files:
         check.unproven.append(NO_CHANGES)
     elif check.gate("exec").skipped in ("flag", "not-selected"):

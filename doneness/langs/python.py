@@ -16,7 +16,16 @@ import warnings
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
-from doneness.langs.base import ClassInfo, Comment, FunctionInfo, ModuleIndex, Waiver, scan_waivers
+from doneness.langs.base import (
+    BaseSupport,
+    ClassInfo,
+    Comment,
+    Feature,
+    FunctionInfo,
+    ModuleIndex,
+    Waiver,
+    scan_waivers,
+)
 
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _SCOPES = (*_FUNCTIONS, ast.ClassDef, ast.Lambda)
@@ -590,10 +599,22 @@ def _binds_type(tree: ast.Module) -> bool:
     return _TYPE in _assigned(tree)
 
 
-class PythonSupport:
+_SHOWN = {
+    "docstring-only": "the body is only a docstring",
+    "pass": "the body is only `pass`",
+    "ellipsis": "the body is only `...`",
+    "not-implemented": "raises NotImplementedError",
+    "return-notimplemented": "only returns NotImplemented",
+    "return-none": "only returns None",
+}
+
+
+class PythonSupport(BaseSupport):
     """Deep support: function index, stub and assertion analysis, imports and mutants."""
 
-    name = "python"
+    name = tier = "python"
+    features: frozenset[Feature] = frozenset({"functions", "tests", "syntax", "modules", "probes"})
+    source_extensions: tuple[str, ...] = (".py",)
     extensions: tuple[str, ...] = (".py", ".pyi")
 
     def index(self, path: str, source: bytes) -> ModuleIndex:
@@ -663,6 +684,8 @@ class PythonSupport:
             info.unprobeable = "type-checking-only"
         elif {"abstractmethod", "overload"} & set(decorators):
             info.unprobeable = "abstract"
+        info.omit_probe = info.unprobeable in ("abstract", "type-checking-only")
+        info.stub_words = _SHOWN.get(form or "", "")
         if is_test:
             info.signals = signals.of(body)
             info.swallows_assertion = signals.swallowed(body)

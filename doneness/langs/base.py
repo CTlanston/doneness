@@ -8,10 +8,39 @@ independent of the language, so adding one is a bounded piece of work.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Protocol
+from pathlib import Path
+from typing import Literal, Protocol
 
 from doneness.rules import RULES
+
+Feature = Literal["syntax", "functions", "tests", "lexical_tests", "probes", "modules"]
+State = Literal["ok", "unsupported", "unavailable", "failed", "invalid"]
+
+
+@dataclass(frozen=True)
+class Availability:
+    ok: bool = True
+    reason: str = ""
+    detail: str = ""
+
+
+@dataclass
+class Analysis:
+    """Runtime limits belong to one check, never to the shared registry."""
+
+    root: Path
+    remaining_s: float = 60
+    deadline: float | None = None
+
+
+@dataclass(frozen=True)
+class Smell:
+    rule: str
+    line: int
+    text: str
+
 
 _WAIVER = re.compile(r"doneness:\s*allow\[([^\]\n]*)\]([^\n]*)")
 _REASON = re.compile(r"""\s*reason\s*=\s*"([^"\n]*\S[^"\n]*)\"""")
@@ -78,6 +107,14 @@ class FunctionInfo:
     skip_marker: bool = False  # tests only: skipped unconditionally
     swallows_assertion: bool = False  # tests only: a handler hides a failing assertion
     waivers: dict[str, str] = field(default_factory=dict)  # rule id -> reason
+    stub_words: str = ""
+    stub_brief: str = ""
+    plausible_stub: str = ""
+    omit_probe: bool = False
+    crash_marker: str = ""
+    mutant_words: dict[str, str] = field(default_factory=dict)
+    signal_lines: tuple[int, ...] = ()
+    skip_line: int | None = None
     shadows_type: bool = False  # the name "type" means something else inside this function
 
 
@@ -93,8 +130,42 @@ class ModuleIndex:
     parse_error: tuple[int, str] | None = None
     unprobeable: str | None = None  # why no function in this file can be patched by byte offset
 
+    state: State = "ok"
+    availability: Availability = Availability()
+    digest: str = ""
+
+
+class BaseSupport:
+    tier: str
+    source_extensions: tuple[str, ...]
+    features: frozenset[Feature] = frozenset()
+    strict_probes = False
+
+    def availability(self, root: Path | None = None) -> Availability:
+        return Availability()
+
+    def index(self, path: str, source: bytes) -> ModuleIndex:
+        raise NotImplementedError
+
+    def index_many(self, files: Sequence[tuple[str, bytes]], *, analysis: Analysis | None = None) -> list[ModuleIndex]:
+        return [self.index(path, data) for path, data in files]
+
+    def smells(self, path: str, source: bytes) -> list[Smell]:
+        return []
+
 
 class LanguageSupport(Protocol):
+    tier: str
+    source_extensions: tuple[str, ...]
+    features: frozenset[Feature]
+    strict_probes: bool
+
+    def availability(self, root: Path | None = None) -> Availability: ...
+    def index_many(
+        self, files: Sequence[tuple[str, bytes]], *, analysis: Analysis | None = None
+    ) -> list[ModuleIndex]: ...
+    def smells(self, path: str, source: bytes) -> list[Smell]: ...
+
     name: str
     extensions: tuple[str, ...]
 

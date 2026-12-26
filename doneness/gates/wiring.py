@@ -10,9 +10,9 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable
 
-from doneness import util
+from doneness import langs, util
 from doneness.gates import Context, GateResult
-from doneness.scope import PYTHON, language, role
+from doneness.scope import role
 
 _ROOT_NAMES = frozenset(
     (
@@ -99,13 +99,13 @@ def run(ctx: Context) -> GateResult:
         return result
     candidates = [
         item
-        for item in ctx.scope.existing(role="source", lang=PYTHON)
+        for item in ctx.supporting("modules", role="source")
         if not util.matches_any(options.exempt, item.path) and not ctx.index(item.path).parse_error
     ]
     if not candidates:
         result.skipped = "no-python-modules"
         return result
-    files = [path for path in ctx.files if language(path) == PYTHON]
+    files = [path for path in ctx.files if langs.tier(path) and "modules" in langs.for_path(path).features]
     if len(files) > options.max_files:
         result.skipped = "too-many-files"
         return result

@@ -65,10 +65,68 @@ class CodeTest(unittest.TestCase):
                 ]
                 self.assertEqual(above, [])
 
-    def test_gates_leave_syntax_trees_to_the_language(self):
+    def test_language_boundaries(self):
+        for path in self.package():
+            with self.subTest(path=path.relative_to(REPO)):
+                used = set(imports(path))
+                if path.parent.name == "langs":
+                    above = r"doneness\.(gates|verify|receipt|scope|runners|patch)\b"
+                    self.assertFalse([name for name in used if re.match(above, name)])
+                else:
+                    concrete = r"doneness\.langs\.(python|javascript|generic|node)\b"
+                    self.assertFalse([name for name in used if re.match(concrete, name)])
+                if path != REPO / "doneness/langs/node.py":
+                    self.assertNotRegex(path.read_text(encoding="utf-8"), r"js_helper|parse\.cjs")
+
+    def test_gates_use_capabilities_instead_of_language_and_runner_names(self):
+        allowed = {
+            "execgate.py": {"{python}", "python"},
+            "wiring.py": {"no-python-modules"},
+            "syntax.py": {"no-python-files"},
+            "stubs.py": {"no-python-functions"},
+        }
+        words = re.compile(
+            r"\b(python|javascript|typescript|[mc]?[jt]sx?|node|npm|jest|vitest|pytest|unittest)\b", re.I
+        )
         for path in self.package("gates/*.py"):
             with self.subTest(path=path.relative_to(REPO)):
-                self.assertNotIn("ast", set(imports(path)))
+                self.assertFalse(set(imports(path)) & {"ast", "tokenize", "doneness.scope.PYTHON", "doneness.scope.JS"})
+                tree = ast.parse(path.read_text(encoding="utf-8"))
+                docs = {
+                    ast.get_docstring(n, clean=False)
+                    for n in ast.walk(tree)
+                    if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+                }
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Attribute):
+                        self.assertNotIn(node.attr, {"private", "PYTHON", "JS"})
+                    if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+                        continue
+                    if node.value in docs or node.value in allowed.get(path.name, set()):
+                        continue
+                    if path.name == "claims.py" and node.value.startswith("py pyi js jsx ts tsx "):
+                        continue  # the file extension vocabulary for prose
+                    self.assertNotRegex(node.value, words)
+
+    def test_js_helper_is_parse_only(self):
+        helpers = sorted(path for path in (REPO / "doneness/langs/js_helper").rglob("*") if path.is_file())
+        self.assertEqual([path.name for path in helpers], ["parse.cjs"])
+        source = helpers[0].read_text(encoding="utf-8")
+        builtin = re.compile(r"""process\.getBuiltinModule\(\s*(['"])([^'"]+)\1\s*\)""")
+        self.assertCountEqual(
+            [name for _, name in builtin.findall(source)], ["internal/deps/acorn/acorn/dist/acorn", "node:module"]
+        )
+        # Reject computed module names and alternate loaders as well as executing a parsed program.
+        self.assertNotRegex(
+            builtin.sub("", source), r"\b(getBuiltinModule|require|import|createRequire|_load|load|runMain)\b"
+        )
+        self.assertNotRegex(
+            source,
+            r"\b(eval|Function|AsyncFunction|GeneratorFunction|WebAssembly|_compile|"
+            r"vm|Script|runIn\w*Context|compileFunction|child_process|exec(File)?(Sync)?|spawn(Sync)?|"
+            r"fork|dlopen|binding|process\.mainModule|worker_threads|"
+            r"register|registerHooks|loadEnvFile|Worker|fetch)\b",
+        )
 
     def test_the_syntax_of_the_oldest_supported_python(self):
         for path in project_files(".py"):
@@ -82,8 +140,9 @@ class CodeTest(unittest.TestCase):
         self.assertEqual([finding.file for finding in wiring.run(ctx).findings], [])
 
     def test_planted_fakes_are_not_code_of_the_project(self):
+        executable = {".py", ".js", ".cjs", ".mjs", ".jsx", ".ts", ".cts", ".mts", ".tsx"}
         for folder in ("doneness/data", "tests/fixtures"):
-            self.assertEqual(list((REPO / folder).rglob("*.py")), [])
+            self.assertEqual([p for p in (REPO / folder).rglob("*") if p.suffix.lower() in executable], [])
 
 
 class PrivacyTest(unittest.TestCase):

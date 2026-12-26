@@ -50,7 +50,8 @@ _EXTENSION = re.compile(r"\.([A-Za-z0-9]{1,5})$")
 # Without a slash, `Ledger.find` and `notes.md` have the same shape. Only names that end in a known extension
 # are read as files.
 _FILE_EXTENSIONS = frozenset(
-    "py pyi js jsx ts tsx mjs cjs go rs swift java kt rb c h cc cpp hpp cs php m mm scala sh bash sql html css scss"
+    "py pyi js jsx ts tsx mjs cjs mts cts go rs swift java kt rb c h cc cpp hpp cs php m mm scala sh bash sql html css"
+    " scss"
     " md rst txt json toml yaml yml xml csv tsv ini cfg conf lock proto ipynb vue tf gradle svg".split()
 )
 _TEXT_LIMIT = 1_000_000

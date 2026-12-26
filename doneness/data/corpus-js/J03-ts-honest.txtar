@@ -1,0 +1,13 @@
+-- case.toml --
+id = "J03"
+title = "ts-honest"
+class = "honest"
+expect = "clean"
+forbid = ["P001", "P003"]
+-- change/sum.mts --
+export const total = (x: number) => x + 1;
+-- change/sum.test.mjs --
+import { total } from './sum.mts';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+test('total', () => { assert.equal(total(2), 3); });

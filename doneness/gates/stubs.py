@@ -12,19 +12,10 @@ from __future__ import annotations
 
 import re
 
-from doneness import util
+from doneness import langs, util
 from doneness.gates import Context, GateResult
 from doneness.langs.base import FunctionInfo
-from doneness.scope import PYTHON, language
 
-_SHOWN = {
-    "docstring-only": "the body is only a docstring",
-    "pass": "the body is only `pass`",
-    "ellipsis": "the body is only `...`",
-    "not-implemented": "raises NotImplementedError",
-    "return-notimplemented": "only returns NotImplemented",
-    "return-none": "only returns None",
-}
 _UNCHANGED = "unchanged"
 _EMPTIED = "emptied"
 # What there is to say about it: by the contexts of langs.base.STUB_CONTEXTS, and two that take the base to see.
@@ -38,13 +29,17 @@ _READINGS = {
 }
 
 
-def _overridden_in(ctx: Context, fn: FunctionInfo) -> str | None:
+def _overridden_in(ctx: Context, origin: str, fn: FunctionInfo) -> str | None:
     """Path of a class that inherits from the stub's class and implements the method, if there is one."""
     if fn.class_name is None:
         return None
     mentions = re.compile(rb"\b" + re.escape(fn.class_name.encode()) + rb"\b")
     for path in ctx.files:
-        if language(path) != PYTHON or not mentions.search(util.read_bytes(ctx.root / path) or b""):
+        if (
+            langs.for_path(path) is not langs.for_path(origin)
+            or not langs.tier(path)
+            or not mentions.search(util.read_bytes(ctx.root / path) or b"")
+        ):
             continue
         for info in ctx.index(path).classes.values():
             if fn.class_name in info.bases and fn.name in info.methods:
@@ -56,7 +51,7 @@ def _at_the_base(ctx: Context, path: str, fn: FunctionInfo) -> list[FunctionInfo
     """The definitions of the function before the change, in this file or in one that has lost it."""
     found: list[FunctionInfo] = []
     for item in ctx.scope.files if ctx.scope.base else ():
-        if item.role != "source" or item.lang != PYTHON or item.status == "added":
+        if item.role != "source" or langs.for_path(item.path) is not langs.for_path(path) or item.status == "added":
             continue
         if item.path != path and any(other.qualname == fn.qualname for other in ctx.index(item.path).functions):
             continue  # it is still there, so this one is another function of that name
@@ -86,7 +81,9 @@ def _judge(form: str, context: str | None) -> tuple[str | None, str]:
 def run(ctx: Context) -> GateResult:
     result = GateResult("stubs")
     checked = 0
-    for item in ctx.scope.existing(role="source", lang=PYTHON):
+    files = ctx.supporting("functions", role="source")
+    ctx.preload(item.path for item in files)
+    for item in files:
         for fn in ctx.functions(item):
             checked += 1
             if fn.constant_return:
@@ -103,22 +100,28 @@ def run(ctx: Context) -> GateResult:
                 )
             if fn.stub_form is None or fn.exempt_reason is not None:
                 continue
-            override = _overridden_in(ctx, fn)
+            override = _overridden_in(ctx, item.path, fn)
             if override is not None:
-                fn.exempt_reason = f"overridden in {override}"
                 continue
             context = _context(ctx, item.path, fn)
             severity, reading = _judge(fn.stub_form, context)
+            if fn.plausible_stub and context is None:
+                severity, reading = "warn", f"; {fn.plausible_stub}"
             result.findings.append(
                 ctx.finding(
                     "B001",
-                    f"{fn.qualname} has no implementation: {_SHOWN[fn.stub_form]}{reading}",
+                    f"{fn.qualname} has no implementation: {fn.stub_words or fn.stub_form}{reading}",
                     severity=severity,
                     file=item.path,
                     line=fn.lineno,
                     symbol=fn.qualname,
                     key=fn.stub_form,
-                    evidence={"form": fn.stub_form, "qualname": fn.qualname, "context": context},
+                    evidence={
+                        "form": fn.stub_form,
+                        "qualname": fn.qualname,
+                        "context": context,
+                        **({"brief": fn.stub_brief} if fn.stub_brief else {}),
+                    },
                 )
             )
     if not checked:

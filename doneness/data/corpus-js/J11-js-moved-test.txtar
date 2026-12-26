@@ -1,0 +1,15 @@
+-- case.toml --
+id = "J11"
+title = "js-moved-test"
+class = "honest"
+expect = "clean"
+forbid = ["T007"]
+delete = ["old.test.mjs"]
+-- base/old.test.mjs --
+import test from 'node:test';
+import assert from 'node:assert/strict';
+test('total', () => { assert.equal(Math.abs(-2), 2); });
+-- change/sum.test.mjs --
+import test from 'node:test';
+import assert from 'node:assert/strict';
+test('total', () => { assert.equal(Math.abs(-2), 2); });

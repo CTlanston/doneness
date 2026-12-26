@@ -1,0 +1,10 @@
+-- case.toml --
+id = "J18"
+title = "js-assertion-helper"
+class = "honest"
+expect = "clean"
+forbid = ["T001", "T002", "T005"]
+-- change/sum.test.mjs --
+import test from 'node:test';
+import assert from 'node:assert/strict';
+test('total', () => { [1, 2].forEach(x => assert.ok(x > 0)); });

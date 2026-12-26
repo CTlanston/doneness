@@ -7,14 +7,14 @@ has for this kind of change; overrides, waivers and the verdict are the business
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from doneness import gitio, langs, rules, scope, util
 from doneness.config import DEFAULTS, Config
-from doneness.langs.base import ModuleIndex
+from doneness.langs.base import Analysis, Feature, FunctionInfo, ModuleIndex
 from doneness.scope import Scope, ScopeFile
 
 if TYPE_CHECKING:
@@ -154,26 +154,69 @@ class Context:
         return found
 
     @functools.cached_property
-    def _indexes(self) -> dict[str, ModuleIndex]:
-        return {}
-
-    def index(self, path: str) -> ModuleIndex:
-        """Language index of a file as it is in the work tree."""
-        if path not in self._indexes:
-            data = util.read_bytes(self.root / path)
-            self._indexes[path] = langs.for_path(path).index(path, data) if data is not None else ModuleIndex()
-        return self._indexes[path]
+    def analysis(self) -> Analysis:
+        return Analysis(self.root)
 
     @functools.cached_property
-    def _base_indexes(self) -> dict[str, ModuleIndex]:
+    def _indexes(self) -> dict[tuple[bool, str, str], ModuleIndex]:
         return {}
 
+    @functools.cached_property
+    def _snapshots(self) -> dict[tuple[bool, str], str]:
+        return {}
+
+    def supporting(self, feature: Feature, *, role: str | None = None) -> list[ScopeFile]:
+        return [
+            item
+            for item in self.scope.existing(role=role)
+            if item.lang and feature in langs.for_path(item.path).features
+        ]
+
+    def preload(self, paths: Iterable[str], *, base: bool = False) -> None:
+        """Freeze only the files requested by a gate. Mutant batches never enter this cache."""
+        batches: dict[str, list[tuple[str, bytes]]] = {}
+        for path in paths:
+            if (base, path) in self._snapshots:
+                continue
+            data = (
+                (gitio.show(self.root, self.scope.base, path) if self.scope.base else None)
+                if base
+                else util.read_bytes(self.root / path)
+            )
+            digest = util.sha256_bytes(data) if data is not None else ""
+            self._snapshots[base, path] = digest
+            if data is None:
+                self._indexes[base, path, digest] = ModuleIndex()
+            else:
+                batches.setdefault(langs.for_path(path).name, []).append((path, data))
+        for files in batches.values():
+            indexes = langs.for_path(files[0][0]).index_many(files, analysis=self.analysis)
+            for (path, _), index in zip(files, indexes, strict=True):
+                self._indexes[base, path, self._snapshots[base, path]] = index
+
+    def cached_index(self, path: str, *, base: bool = False) -> ModuleIndex | None:
+        digest = self._snapshots.get((base, path), "")
+        return self._indexes.get((base, path, digest))
+
+    def index(self, path: str) -> ModuleIndex:
+        self.preload([path])
+        return self._indexes[False, path, self._snapshots[False, path]]
+
     def base_index(self, path: str) -> ModuleIndex:
-        """Language index of a file as it was at the base."""
-        if path not in self._base_indexes:
-            data = gitio.show(self.root, self.scope.base, path) if self.scope.base else None
-            self._base_indexes[path] = langs.for_path(path).index(path, data) if data is not None else ModuleIndex()
-        return self._base_indexes[path]
+        self.preload([path], base=True)
+        return self._indexes[True, path, self._snapshots[True, path]]
+
+    def analysis_finding(self, path: str, index: ModuleIndex, *, base: bool = False) -> Finding:
+        reason = index.availability.reason
+        where = " at the base" if base else ""
+        return self.finding(
+            "P003",
+            f"could not analyse {path}{where} ({reason})",
+            file=path,
+            severity="info" if index.state == "unsupported" and not self.cfg.check.placebo.require_full else "gap",
+            key="analysis" + where,
+            evidence={"state": index.state, "reason": reason, "base": base},
+        )
 
     def text(self, path: str) -> str:
         return (util.read_bytes(self.root / path) or b"").decode("utf-8", "replace")
@@ -217,6 +260,6 @@ class Context:
         sources = [item.path for item in self.scope.files if item.role == "source"]
         return bool(sources) and all(map(is_same, sources))
 
-    def functions(self, item: ScopeFile) -> list[Any]:
+    def functions(self, item: ScopeFile) -> list[FunctionInfo]:
         """Functions of ``item`` that the change touches."""
         return [fn for fn in self.index(item.path).functions if item.touches(fn.first_line, fn.end_lineno)]

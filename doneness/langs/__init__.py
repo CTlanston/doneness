@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from doneness.langs.base import LanguageSupport
 from doneness.langs.generic import GenericSupport
+from doneness.langs.javascript import JavaScriptSupport
 from doneness.langs.python import PythonSupport
 
 _GENERIC = GenericSupport()
-_DEEP: tuple[LanguageSupport, ...] = (PythonSupport(),)
+_DEEP: tuple[LanguageSupport, ...] = (PythonSupport(), JavaScriptSupport())
 
 
 def for_path(path: str) -> LanguageSupport:
@@ -15,3 +16,8 @@ def for_path(path: str) -> LanguageSupport:
     name = path.rsplit("/", 1)[-1]
     extension = "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""
     return next((support for support in _DEEP if extension in support.extensions), _GENERIC)
+
+
+def tier(path: str) -> str | None:
+    support = for_path(path)
+    return support.tier if path.rsplit("/", 1)[-1].lower().endswith(support.source_extensions) else None

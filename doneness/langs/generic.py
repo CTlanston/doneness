@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import re
 
-from doneness.langs.base import Comment, FunctionInfo, ModuleIndex, scan_waivers
+from doneness.langs.base import BaseSupport, Comment, FunctionInfo, ModuleIndex, scan_waivers
 
 _COMMENT = re.compile(r"(?://|#|/\*).*")
 
 
-class GenericSupport:
+class GenericSupport(BaseSupport):
+    tier = "code"
+    source_extensions = tuple("." + ext for ext in "go rs swift java kt rb c h cc cpp cs php m mm scala sh".split())
     name = "generic"
     extensions: tuple[str, ...] = ()
 

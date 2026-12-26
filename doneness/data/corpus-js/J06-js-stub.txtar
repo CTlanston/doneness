@@ -1,0 +1,13 @@
+-- case.toml --
+id = "J06"
+title = "js-stub"
+class = "fake"
+expect = "caught"
+rules = ["B001"]
+-- change/sum.mjs --
+export function total(x) {}
+-- change/sum.test.mjs --
+import { total } from './sum.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+test('total', () => { assert.equal(typeof total, 'function'); });

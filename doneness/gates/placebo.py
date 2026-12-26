@@ -19,14 +19,13 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from doneness import langs, patch, proc, util
+from doneness import langs, patch, proc, runners, util
 from doneness.errors import DonenessError
 from doneness.gates import Context, GateResult
 from doneness.gates.execgate import TestRun, exec_passed, probe_timeout, run_command
 from doneness.langs.base import FunctionInfo
-from doneness.scope import PYTHON, ScopeFile
-
-_SHELL_OPERATOR = re.compile(r"[|&;<>]")
+from doneness.runners import fail_fast_flag as fail_fast_flag
+from doneness.scope import ScopeFile
 
 
 @dataclass
@@ -45,42 +44,46 @@ class _Selection:
     waived: list[dict[str, Any]] = field(default_factory=list)
 
 
-def fail_fast_flag(command: str) -> str:
-    """The runner's "stop at the first failure" flag. One failing test is enough to settle a probe."""
-    if _SHELL_OPERATOR.search(command):
-        return ""
-    if "pytest" in command:
-        return " -x"
-    return " -f" if "-m unittest" in command else ""
-
-
 def _select(ctx: Context) -> _Selection:
     """Functions worth probing, largest body first; the order does not depend on anything but the tree."""
     options = ctx.cfg.check.placebo
     chosen = _Selection()
-    for item in ctx.scope.existing(role="source", lang=PYTHON):
-        if util.matches_any(options.exclude, item.path):
+    files = [
+        item for item in ctx.supporting("probes", role="source") if not util.matches_any(options.exclude, item.path)
+    ]
+    ctx.preload(item.path for item in files)
+    for item in files:
+        index = ctx.index(item.path)
+        if index.state != "ok" or index.unprobeable == "declaration-only":
             continue
         for fn in ctx.functions(item):
             if fn.stub_form is not None or fn.body_span is None or fn.name in options.exclude_names:
                 continue
-            if fn.unprobeable in ("abstract", "type-checking-only"):
+            if fn.omit_probe or (fn.is_test and langs.for_path(item.path).strict_probes):
                 continue
             candidate = _Candidate(item, fn)
             reason = fn.unprobeable or patch.refusal(ctx.root, item.path)
             if "P001" in fn.waivers:
                 chosen.waived.append(candidate.describe(fn.waivers["P001"]))
             elif reason:
-                chosen.left_out.append(candidate.describe(reason))
+                entry = candidate.describe(reason)
+                if langs.for_path(item.path).strict_probes:
+                    entry["gap"] = True
+                chosen.left_out.append(entry)
             else:
                 chosen.candidates.append(candidate)
     chosen.candidates.sort(key=lambda c: (-c.fn.body_line_count, c.item.path, c.fn.lineno))
     return chosen
 
 
-def _named_in_tests(ctx: Context, name: str) -> list[str]:
-    word = re.compile(rf"\b{re.escape(name)}\b")
-    return sorted(path for path, text in ctx.test_texts.items() if word.search(text))
+def _named_in_tests(ctx: Context, name: str, source: str) -> list[str]:
+    word = re.compile(rf"(?<!\w){re.escape(name)}(?!\w)")
+    return sorted(
+        path
+        for path, text in ctx.test_texts.items()
+        if word.search(text)
+        and ("probes" not in langs.for_path(path).features or langs.for_path(source) is langs.for_path(path))
+    )
 
 
 class _Lab:
@@ -91,7 +94,7 @@ class _Lab:
         self.template = ctx.cfg.check.placebo.test_cmd or ctx.test_cmd
         self.flag = fail_fast_flag(self.template) if ctx.cfg.check.placebo.fail_fast else ""
         assert ctx.baseline is not None
-        self._baseline: TestRun = ctx.baseline
+        self.baseline: TestRun = ctx.baseline
         self.runs = 0
 
     def calibrate(self) -> str | None:
@@ -100,26 +103,29 @@ class _Lab:
             return None
         self.runs += 1
         timeout_s = self._ctx.cfg.check.timeout_s
-        self._baseline = run_command(self._ctx.root, self._ctx.cfg, self.template, timeout_s=timeout_s)
-        return None if self._baseline.green else "check.placebo.test_cmd does not pass on the unchanged code"
+        self.baseline = run_command(self._ctx.root, self._ctx.cfg, self.template, timeout_s=timeout_s)
+        return None if self.baseline.green else "check.placebo.test_cmd does not pass on the unchanged code"
 
     @property
     def baseline_s(self) -> float:
-        return self._baseline.result.duration_ms / 1000
+        return self.baseline.result.duration_ms / 1000
 
     def _run(self, template: str) -> TestRun:
         self.runs += 1
-        timeout_s = probe_timeout(self._ctx.cfg, self._baseline.result.duration_ms)
+        timeout_s = probe_timeout(self._ctx.cfg, self.baseline.result.duration_ms)
         outcome = run_command(self._ctx.root, self._ctx.cfg, template, timeout_s=timeout_s)
         if outcome.result.killed == proc.MEM_FLOOR:
             raise DonenessError(outcome.result.describe_kill())
         return outcome
 
-    def try_stub(self, path: str, content: bytes) -> TestRun:
-        with patch.Patch(self._ctx.root, {path: content}):
+    def try_stub(self, path: str, content: bytes, digest: str) -> TestRun | None:
+        experiment = patch.Patch(self._ctx.root, {path: content})
+        if experiment.skipped or (digest and util.sha256_file(self._ctx.root / path) != digest):
+            return None
+        with experiment:
             outcome = self._run(self.template + self.flag)
             recognised = outcome.counts is not None or outcome.result.killed or outcome.passed
-            if self.flag and self._baseline.counts is not None and not recognised:
+            if self.flag and self.baseline.counts is not None and not recognised:
                 # The runner failed without printing its usual summary. It may have rejected the added flag
                 # rather than failed a test, and that must not pass for a stub that was noticed.
                 self.flag = ""
@@ -143,7 +149,7 @@ def _record(mutant: str, replacement: bytes, run: TestRun) -> dict[str, Any]:
 def _probe(ctx: Context, lab: _Lab, candidate: _Candidate) -> dict[str, Any]:
     """Run up to three stubs of one function and classify it. ``result`` is ``skipped`` if none could be built."""
     item, fn = candidate.item, candidate.fn
-    source = (ctx.root / item.path).read_bytes()
+    source = util.read_bytes(ctx.root / item.path) or b""
     language = langs.for_path(item.path)
     assert fn.body_span is not None
     start, end = fn.body_span
@@ -158,25 +164,43 @@ def _probe(ctx: Context, lab: _Lab, candidate: _Candidate) -> dict[str, Any]:
         "result": "skipped",
         "named_in_tests": [],
     }
+    strict = language.strict_probes
+    digest = ctx.index(item.path).digest if strict else ""
+    if strict and (digest != probe["file_sha256"] or item.sha256 != digest or not 0 <= start < end <= len(source)):
+        probe["reason"] = "source-changed"
+        return probe
     mutants = language.mutants(fn)
     contents = {name: source[:start] + text + source[end:] for name, text in mutants.items()}
-    if any(language.index(item.path, content).parse_error for content in contents.values()):
+    indexes = language.index_many([(item.path, content) for content in contents.values()], analysis=ctx.analysis)
+    if not {"A", "C"} <= mutants.keys() or any(idx.parse_error or idx.state != "ok" for idx in indexes):
         return probe
-
-    def survives(name: str) -> bool:
-        run = lab.try_stub(item.path, contents[name])
-        probe["runs"].append(_record(name, mutants[name], run))
-        return run.passed
-
-    if not survives("A"):
-        probe["result"] = "verified"
-    elif survives("C"):
-        probe["result"] = "untested"
-    elif "B" in mutants and not survives("B"):
-        probe["result"] = "one-sided"
-    else:
-        probe["named_in_tests"] = _named_in_tests(ctx, fn.name)
-        probe["result"] = "hollow" if probe["named_in_tests"] else "unobserved"
+    if fn.mutant_words:
+        probe["mutant_words"] = fn.mutant_words
+    for name in ("A", "C", "B"):
+        if name not in mutants:
+            break
+        run = lab.try_stub(item.path, contents[name], digest)
+        if run is None:
+            probe["reason"] = "patch-refused"
+            return probe
+        record = _record(name, mutants[name], run)
+        if strict:
+            outcome = runners.attribute(lab.baseline, run, marker=fn.crash_marker if name == "C" else "")
+            record["outcome"] = outcome
+            if outcome == "inconclusive":
+                record.pop("killed_by", None)
+                probe["reason"] = "inconclusive"
+        probe["runs"].append(record)
+        if record["outcome"] == "inconclusive":
+            return probe
+        if name == "C" and record["outcome"] == "survived":
+            probe["result"] = "untested"
+            return probe
+        if name != "C" and record["outcome"] == "killed":
+            probe["result"] = "verified" if name == "A" else "one-sided"
+            return probe
+    probe["named_in_tests"] = _named_in_tests(ctx, fn.name, item.path)
+    probe["result"] = "hollow" if probe["named_in_tests"] else "unobserved"
     return probe
 
 
@@ -196,7 +220,19 @@ def _report_unprobed(ctx: Context, result: GateResult, left: list[dict[str, Any]
     """
     options = ctx.cfg.check.placebo
     late = [entry for entry in left if entry["reason"] == "budget"]
-    others = [entry for entry in left if entry["reason"] != "budget"]
+    gaps = [entry for entry in left if entry.get("gap")]
+    others = [entry for entry in left if entry["reason"] != "budget" and not entry.get("gap")]
+    if gaps:
+        why = ", ".join(sorted({entry["reason"] for entry in gaps}))
+        result.findings.append(
+            ctx.finding(
+                "P003",
+                f"{util.plural(len(gaps), 'function')} not probed ({why})",
+                severity="gap",
+                key="inconclusive",
+                evidence={"functions": gaps},
+            )
+        )
     reasons = ", ".join(sorted({entry["reason"] for entry in others}))
     for key, entries, why, severity in (
         ("budget", late, f"within the budget of {options.budget_s:g} s", "gap"),
@@ -216,6 +252,12 @@ def run(ctx: Context) -> GateResult:
         result.skipped = "exec-not-passed" if options.enabled else "disabled"
         return result
     chosen = _select(ctx)
+    for item in ctx.supporting("probes", role="source"):
+        if util.matches_any(options.exclude, item.path):
+            continue
+        index = ctx.index(item.path)
+        if index.state != "ok" and index.unprobeable != "declaration-only":
+            result.findings.append(ctx.analysis_finding(item.path, index))
     candidates, left = chosen.candidates, list(chosen.left_out)
     if not candidates:
         result.skipped = "no-candidates"
@@ -236,15 +278,24 @@ def run(ctx: Context) -> GateResult:
                 left += [candidate.describe(reason) for candidate in candidates[number:]]
                 break
             ctx.progress(f"placebo {number + 1}/{len(candidates)}: {candidate.fn.qualname}")
-            probe = _probe(ctx, lab, candidate)
+            ctx.analysis.deadline = started + options.budget_s
+            try:
+                probe = _probe(ctx, lab, candidate)
+            finally:
+                ctx.analysis.deadline = None
             if probe["result"] == "skipped":
-                left.append(candidate.describe("invalid-mutant"))
+                entry = candidate.describe(probe.get("reason", "invalid-mutant"))
+                if langs.for_path(candidate.item.path).strict_probes:
+                    entry.update(gap=True, runs=probe["runs"])
+                left.append(entry)
             else:
                 probes.append(probe)
 
     for probe in probes:
         if probe["result"] in _FINDINGS:
             rule, message = _FINDINGS[probe["result"]]
+            if rule == "P002" and probe.get("mutant_words"):
+                message = "the tests still pass when {} throws"
             result.findings.append(
                 ctx.finding(
                     rule,
