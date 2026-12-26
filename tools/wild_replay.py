@@ -232,14 +232,20 @@ def dependencies(repo: Path, sha: str, stamp: str) -> Record:
 
 
 # These pinned pytest releases predate 3.13 and use deprecated AST APIs.
-PY311 = Path.home() / ".local/share/uv/python/cpython-3.11-linux-x86_64-gnu"
+UV_PYTHONS = Path.home() / ".local/share/uv/python"
 
 
-def historical_python(repo: Path, sha: str, project: Record, snapshot: Record) -> bool:
+def historical_environment(repo: Path, sha: str, project: Record, snapshot: Record) -> tuple[str | None, list[str]]:
     if project.get("repo") != "pallets/jinja" or snapshot.get("lock") != "requirements/tests.txt":
-        return False
+        return None, []
     pins = git(repo, "show", sha + ":" + snapshot["lock"])
-    return bool(re.search(r"(?im)^\s*pytest\s*==\s*[67]\.", pins))
+    pytest = re.search(r"(?im)^\s*pytest\s*==\s*([67])\.", pins)
+    if not pytest:
+        return None, []
+    # py 1.10's vendored apipkg omits the parent __spec__ read by importlib on 3.11.
+    version = "3.10" if re.search(r"(?im)^\s*py\s*==\s*1\.10\.0(?:\s|$)", pins) else "3.11"
+    # pytest 6's syspath_prepend imports pkg_resources. Use a pre-deprecation release.
+    return version, ["setuptools==65.5.1"] if pytest[1] == "6" else []
 
 
 # An editable build can generate this ignored module. Transfer only that file
@@ -267,8 +273,8 @@ def stage(
     sha = pr["head_or_merge_sha"]
     snapshot = dependencies(repo, sha, pr["commit_utc"])
     result["dependencies"] = snapshot
-    legacy = historical_python(repo, sha, project, snapshot)
-    interpreter = "/python311/bin/python3.11" if legacy else "/usr/bin/python3"
+    version, extras = historical_environment(repo, sha, project, snapshot)
+    interpreter = f"/historical/bin/python{version}" if version else "/usr/bin/python3"
     with tempfile.TemporaryDirectory() as temp, log.open("w") as stream:
         root = Path(temp)
         env = root / "env"
@@ -291,8 +297,9 @@ def stage(
                 str(tree),
                 "/src",
             ]
-            if legacy:
-                args += ["--ro-bind", str(PY311.resolve(strict=True)), "/python311"]
+            if version:
+                runtime = UV_PYTHONS / f"cpython-{version}-linux-x86_64-gnu"
+                args += ["--ro-bind", str(runtime.resolve(strict=True)), "/historical"]
             if RESTORE_VERSION in cmd:
                 args += ["--ro-bind", str(root / "build"), "/build"]
             if online:
@@ -325,6 +332,7 @@ def stage(
             groups = tomllib.loads(git(repo, "show", sha + ":pyproject.toml")).get("dependency-groups", {})
         group = next((key for key in ("tests", "test") if key in groups), None)
         specs = ["--group", group] if group else project["requires"].copy()
+        specs.extend(extras)
         snapshot["test_requirements"] = specs.copy()
         if "lock" in snapshot:
             lock = snapshot["lock"]

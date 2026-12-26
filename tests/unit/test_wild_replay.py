@@ -11,6 +11,7 @@ from unittest.mock import patch
 spec = importlib.util.spec_from_file_location(
     "wild_replay", Path(__file__).resolve().parents[2] / "tools/wild_replay.py"
 )
+assert spec is not None and spec.loader is not None
 wild = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(wild)
 
@@ -226,41 +227,58 @@ build-backend = "setuptools.build_meta"
                 return original(args, **kwargs)
             cmd = args[args.index("--chdir") + 2 :]
             calls.append(cmd)
-            if legacy:
-                i = args.index("/python311")
-                self.assertEqual(args[i - 2 : i], ["--ro-bind", str(self.root)])
+            if runtime:
+                i = args.index("/historical")
+                expected = self.root / f"cpython-{runtime}-linux-x86_64-gnu"
+                self.assertEqual(args[i - 2 : i], ["--ro-bind", str(expected)])
             else:
-                self.assertNotIn("/python311", args)
+                self.assertNotIn("/historical", args)
+            if cmd == project["test_command"]:
+                self.assertIn("--unshare-net", args)
+                self.assertNotIn("--share-net", args)
             if wild.RESTORE_VERSION in cmd:
                 self.assertIn("--unshare-net", args)
                 i = args.index("/build")
                 self.assertEqual(args[i - 2], "--ro-bind")
                 self.assertEqual(Path(args[i - 1]).name, "build")
-            data = "Python 3.11.18" if legacy else "Python 3.13.5"
+            data = f"Python {runtime}.1" if runtime else "Python 3.13.5"
             return wild.subprocess.CompletedProcess(
                 args, int(cmd == project["test_command"]), data if "-V" in cmd else "[]"
             )
 
         pins = self.repo / "requirements/tests.txt"
         pins.parent.mkdir()
-        with patch.object(wild, "PY311", self.root), patch.object(wild.subprocess, "run", side_effect=sandbox):
-            for slug, version, legacy in (
-                ("jd/tenacity", None, False),
-                ("pytest-dev/pluggy", None, False),
-                ("pallets/jinja", "6.2.5", True),
-                ("pallets/jinja", "7.4.0", True),
-                ("pallets/jinja", "8.3.3", False),
+        for minor in ("3.10", "3.11"):
+            (self.root / f"cpython-{minor}-linux-x86_64-gnu").mkdir()
+        with patch.object(wild, "UV_PYTHONS", self.root), patch.object(wild.subprocess, "run", side_effect=sandbox):
+            for slug, version, py, runtime in (
+                ("jd/tenacity", None, None, None),
+                ("pytest-dev/pluggy", None, None, None),
+                ("pallets/jinja", "6.2.4", "1.10.0", "3.10"),
+                ("pallets/jinja", "6.2.5", "1.10.0", "3.10"),
+                ("pallets/jinja", "6.2.5", "1.11.0", "3.11"),
+                ("pallets/jinja", "7.4.0", "1.11.0", "3.11"),
+                ("pallets/jinja", "8.3.3", "1.11.0", None),
             ):
                 calls.clear()
                 if version:
-                    pins.write_text(f"pytest=={version}\n")
+                    pins.write_text(f"pytest=={version}\npy=={py}\n")
                     pr["head_or_merge_sha"] = self.commit(version)
                 result = {}
                 wild.stage(self.repo, dict(project, repo=slug), pr, self.root / "test.log", result)
                 self.assertFalse(result["green"])
-                self.assertEqual(result["dependencies"]["python"], "Python 3.11.18" if legacy else "Python 3.13.5")
-                self.assertIn("/python311/bin/python3.11" if legacy else "/usr/bin/python3", calls[0])
+                expected = f"Python {runtime}.1" if runtime else "Python 3.13.5"
+                self.assertEqual(result["dependencies"]["python"], expected)
+                self.assertIn(f"/historical/bin/python{runtime}" if runtime else "/usr/bin/python3", calls[0])
                 install = next(cmd for cmd in calls if "install" in cmd)
+                requirements = ["pytest"]
+                if version in ("6.2.4", "6.2.5"):
+                    requirements.append("setuptools==65.5.1")
+                self.assertEqual(result["dependencies"]["test_requirements"], requirements)
+                if version:
+                    self.assertEqual(
+                        install[install.index("-e") + 2 :], [*requirements, "-r", "requirements/tests.txt"]
+                    )
                 self.assertEqual(install[install.index("-e") + 1], ".[test]" if slug == "jd/tenacity" else ".")
                 self.assertIn("-r" if version else "--exclude-newer", install)
                 self.assertEqual(any(wild.RESTORE_VERSION in cmd for cmd in calls), slug == "pytest-dev/pluggy")
@@ -297,23 +315,31 @@ build-backend = "setuptools.build_meta"
             wild.write(self.root / f"{name}.json", old)
             (self.root / f"{name}.log").write_text(name)
 
+        outcomes = iter([False, True])
+
         def remeasure(repo, project, pr, log, result, base, *, cache):
             self.assertFalse(list(self.root.glob("*.json")))
             self.assertFalse(list(self.root.glob("*.log")))
-            result.update(green=True)
+            log.write_text("new baseline")
+            result.update(green=next(outcomes))
 
         with patch.object(wild, "stage", side_effect=remeasure) as stage:
             self.assertEqual(wild.measure(*args), old)
             wild.write(self.root / "retry.json", dict(old, green=True))
             self.assertEqual(wild.measure(*args, retry_broken=True), old)
             wild.write(self.root / "retry.json", old)
+            self.assertFalse(wild.measure(*args, retry_broken=True)["green"])
+            (first,) = self.root.glob("retry-broken-baselines-*")
+            wild.write(self.root / "retry.json", old)
             for _ in range(2):
                 self.assertTrue(wild.measure(*args, retry_broken=True)["green"])
-            stage.assert_called_once()
-        (archive,) = self.root.glob("retry-broken-baselines-*")
+            self.assertEqual(stage.call_count, 2)
+        (second,) = set(self.root.glob("retry-broken-baselines-*")) - {first}
+        self.assertEqual((second / "baseline.log").read_text(), "new baseline")
+        self.assertEqual(wild.read(second / "baseline.json"), old)
         for name in ("baseline", "primary", "repeat", "paired", "retry"):
-            self.assertEqual(wild.read(archive / f"{name}.json"), old)
-            self.assertEqual((archive / f"{name}.log").read_text(), name)
+            self.assertEqual(wild.read(first / f"{name}.json"), old)
+            self.assertEqual((first / f"{name}.log").read_text(), name)
 
     def test_compare(self):
         a, b = document(), document()
