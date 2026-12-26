@@ -173,6 +173,40 @@ Every report of a missed fake or a false alarm becomes a case before it becomes 
 
 Your own corpus works too: `doneness bench --corpus path/to/cases --check`.
 
+## Tier W — wild replay protocol
+
+Selection is pending. The five candidates are [Click](https://github.com/pallets/click),
+[packaging](https://github.com/pypa/packaging), [more-itertools](https://github.com/more-itertools/more-itertools),
+[structlog](https://github.com/hynek/structlog) and [python-dotenv](https://github.com/theskumar/python-dotenv).
+The six projects used for tuning are excluded. No replay results are available.
+
+Run `python3 tools/wild_replay.py select` with read access through GitHub CLI, Git, uv and Bubblewrap.
+Selection checks public permissive Python projects and times an isolated standalone suite at the newest
+qualifying merge. Installation must succeed and the suite must pass in under 60 seconds. Before any replay,
+review and commit the generated `tools/wild/manifest.json` and pass the clean-room check.
+
+- Consider merges strictly before 2026-12-26 00:00 UTC, newest first, breaking ties by higher PR number.
+  Require a Python test and a separate Python source file. Files in test or tests directories and files named
+  test.py, test_*.py, *_test.py or conftest.py count as tests. Freeze the newest 40 qualifying PRs per project
+  for measurement and the next 40 as an untouched holdout. Never substitute another PR for a failed run.
+- After preregistration, use `run --out-dir DIR --repeat-sample 10` with the same script and an external
+  evidence directory. Resume with the same command. Each stage gets a fresh environment and editable install.
+  Prefer locked dependencies, otherwise limit packages to the commit timestamp. Only installation gets network
+  access. Standalone tests run separately from the gate. Retry a failed baseline once to identify flakes.
+- Verify the import path before checking the first parent with the frozen default gate, JSON output and no claim.
+  For multi-commit rebases or fast-forwards that cover only the final commit, also check the full range in
+  a fresh checkout. Keep this comparison separate. Single-commit rewritten tips are classified as squashes
+  since the two histories can be indistinguishable. Repeat ranks 1 and 21 per project and compare verdicts,
+  scope and sorted finding fingerprints. Inspect budget-related `P003` changes separately for timing effects.
+- Use `report --out-dir DIR`. Count one objection for each NOT_DONE or UNPROVEN receipt, regardless of the
+  number of findings. Keep all 200 PRs in the denominator and report missing outcomes, infrastructure failures,
+  broken or flaky baselines, and cap and time limits separately. Both green baselines and valid receipts must
+  reach 180 overall and 35 per project. A missing verdict carries no evidence of success.
+- Use `sheet --out-dir DIR` after replay. A human independently assigns each objection in `labels.csv` a
+  label of real gap, debatable or wrong and gives a one-line reason. Keep any advisory labels separate.
+  Launch Gate 3 remains open pending human review. If more than one objection in ten is wrong, add regression
+  cases, fix the rules and repeat the measurement before launch.
+
 ## What is not measured yet
 
 - **How often the gate objects to changes that careful people have merged.** That takes recent pull requests of public

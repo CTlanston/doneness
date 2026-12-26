@@ -1,0 +1,257 @@
+"""Offline Tier W protocol tests. Only synthetic repositories and receipts are used."""
+
+import csv
+import importlib.util
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location(
+    "wild_replay", Path(__file__).resolve().parents[2] / "tools/wild_replay.py"
+)
+wild = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(wild)
+
+
+def document(verdict="NOT_DONE", reason="budget"):
+    return {
+        "summary": {"verdict": verdict},
+        "scope": {"files": ["sample.py"]},
+        "findings": [
+            {
+                "rule": "P003",
+                "severity": "gap",
+                "message": "unprobed",
+                "fingerprint": "abc",
+                "evidence": {"functions": [{"reason": reason}]},
+            },
+            {"rule": "V001", "severity": "block", "message": "unchanged", "fingerprint": "def"},
+        ],
+    }
+
+
+class ReplayTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        wild.git(self.repo, "init", "-q")
+        wild.git(self.repo, "config", "user.name", "Test")
+        wild.git(self.repo, "config", "user.email", "test@example.invalid")
+        self.base = self.commit("a")
+        self.parent = self.commit("b")
+        self.tip = self.commit("c")
+
+    def commit(self, value):
+        (self.repo / "sample.py").write_text(f"value = '{value}'")
+        wild.git(self.repo, "add", ".")
+        wild.git(self.repo, "commit", "-qm", "fixture")
+        return wild.git(self.repo, "rev-parse", "HEAD")
+
+    def node(self):
+        return {
+            "mergeCommit": {
+                "oid": self.tip,
+                "committedDate": wild.CUTOFF,
+                "parents": {"nodes": [{"oid": self.parent}]},
+            },
+            "commits": {"totalCount": 2},
+            "number": 1,
+            "headRefOid": self.tip,
+            "baseRefOid": self.base,
+            "mergedAt": "2025-01-01T00:00:00Z",
+        }
+
+    def test_classification(self):
+        node = self.node()
+        pr = wild.classify(self.repo, node)
+        self.assertEqual(pr["merge_strategy"], "rebase_ff")
+        self.assertTrue(wild.paired(pr))
+        self.assertEqual(pr["pr_base_sha"], self.base)
+        node.update(headRefOid=self.base, baseRefOid=self.parent)
+        self.assertEqual(wild.classify(self.repo, node)["merge_strategy"], "squash")
+        node["mergeCommit"]["parents"]["nodes"].append({"oid": self.base})
+        self.assertEqual(wild.classify(self.repo, node)["merge_strategy"], "merge_commit")
+
+    def test_sampling(self):
+        self.assertFalse(wild.qualifies(["tests/utils.py", "test_a.py"]))
+        self.assertFalse(wild.qualifies(["a.py", "tests/data.txt"]))
+        paths = [{"path": "src/sample.py"}, {"path": "tests/sample.py"}]
+        nodes = [
+            dict(self.node(), number=i, files={"nodes": paths, "pageInfo": {"hasNextPage": False}}) for i in range(82)
+        ]
+        nodes[81]["mergedAt"] = wild.CUTOFF
+        nodes[80]["files"]["nodes"] = paths[:1]
+        page = {"nodes": nodes, "pageInfo": {"hasNextPage": False}}
+        nodes[-1]["updatedAt"] = wild.CUTOFF
+        with patch.object(
+            wild.subprocess, "check_output", return_value=json.dumps({"data": {"repository": {"pullRequests": page}}})
+        ):
+            selected = wild.candidates("org/lib")
+            self.assertEqual([n["number"] for n in selected], list(reversed(range(80))))
+            with self.assertRaises(ValueError):
+                wild.candidates("org/flask")
+
+    def test_isolation(self):
+        a, b = self.root / "a", self.root / "b"
+        wild.checkout(self.repo, a, self.tip)
+        (a / "leak").touch()
+        wild.checkout(self.repo, b, self.tip)
+        self.assertFalse((b / "leak").exists())
+        self.assertEqual(wild.git(b, "status", "--porcelain"), "")
+        self.assertIn("--unshare-net", wild.isolation())
+        self.assertNotIn("--share-net", wild.isolation())
+        with patch.object(wild.subprocess, "check_output", side_effect=FileNotFoundError):
+            with self.assertRaises(SystemExit):
+                wild.preflight()
+
+    def test_sandbox_commands(self):
+        # Intercept only the sandbox boundary. Git still creates independent real clones.
+        pr = wild.classify(self.repo, self.node())
+        p = {"module": "sample", "test_command": ["python", "-m", "pytest", "-q"], "requires": ["pytest"]}
+        original = wild.subprocess.run
+        seen = []
+
+        def sandbox(args, **kwargs):
+            if args[0] != "bwrap":
+                return original(args, **kwargs)
+            cmd = args[args.index("--chdir") + 2 :]
+            source = Path(args[args.index("/src") - 1])
+            self.assertEqual(kwargs["env"]["HOME"], "/tmp/user")
+            self.assertNotIn("GH_TOKEN", kwargs["env"])
+            if cmd[:3] == ["uv", "pip", "install"]:
+                self.assertIn("--share-net", args)
+                self.assertIn("--exclude-newer", cmd)
+                (source / "build-output").touch()
+            else:
+                self.assertIn("--unshare-net", args)
+            data = ""
+            code = 0
+            if "list" in cmd:
+                data = "[]"
+            if cmd == p["test_command"]:
+                self.assertFalse((source / "build-output").exists())
+                (source / "untracked").touch()
+                seen.append("baseline")
+            if wild.IMPORT in cmd:
+                self.assertFalse((source / "untracked").exists())
+                data = json.dumps(
+                    {"interpreter": "/env/venv/bin/python", "sys_path": ["/src"], "module_file": "/src/sample.py"}
+                )
+                seen.append("import")
+            if "check" in cmd:
+                self.assertFalse((source / "untracked").exists())
+                self.assertEqual(cmd[-5:], ["check", "--base", self.parent, "--format", "json"])
+                doc = document()
+                doc["scope"]["base"] = self.parent
+                doc["config"] = {"test_cmd": "{user_python} -m pytest -q"}
+                data = json.dumps(doc)
+                code = 1
+                seen.append("probe")
+            return wild.subprocess.CompletedProcess(args, code, data)
+
+        with patch.object(wild.subprocess, "run", side_effect=sandbox):
+            wild.stage(self.repo, p, pr, self.root / "baseline.log", {})
+            self.assertEqual(seen, ["baseline"])
+            result = {}
+            wild.stage(self.repo, p, pr, self.root / "primary.log", result, self.parent)
+            self.assertEqual(seen, ["baseline", "import", "probe"])
+            self.assertEqual(result["receipt"]["summary"]["verdict"], "NOT_DONE")
+
+    def test_import(self):
+        info = {"interpreter": "/env/venv/bin/python", "module_file": "/src/src/pkg/__init__.py"}
+        wild.verify_import(info)
+        for path in ("/env/site-packages/pkg.py", "/src/.venv/site-packages/pkg.py", "/src/../env/pkg.py"):
+            with self.assertRaises(ValueError):
+                wild.verify_import(dict(info, module_file=path))
+
+    def test_dependencies(self):
+        self.assertEqual(wild.dependencies(self.repo, self.tip, "stamp"), {"exclude_newer": "stamp"})
+        (self.repo / "uv.lock").touch()
+        locked = self.commit("locked")
+        self.assertEqual(wild.dependencies(self.repo, locked, "stamp")["lock"], "uv.lock")
+
+    def test_resume(self):
+        p = {"python": "3.11", "test_command": ["python"]}
+        pr = wild.classify(self.repo, self.node())
+        with patch.object(wild, "stage", side_effect=[RuntimeError("build"), None]) as stage:
+            first = wild.measure(self.repo, p, pr, self.root, "baseline", None)
+            self.assertIn("error", first)
+            wild.measure(self.repo, p, pr, self.root, "baseline", None)
+            wild.measure(self.repo, p, pr, self.root, "baseline", None)
+            self.assertEqual(stage.call_count, 2)
+
+    def test_compare(self):
+        a, b = document(), document()
+        b["findings"].reverse()
+        self.assertTrue(wild.compare(a, b)["fingerprints"])
+        b["scope"] = {}
+        b["findings"][0]["fingerprint"] = "x"
+        self.assertFalse(wild.compare(a, b)["fingerprints"])
+        self.assertFalse(wild.compare(a, b)["scope"])
+        self.assertTrue(wild.compare(a, document(reason="cap"))["budget_variance"])
+
+    def test_accounting_and_sheet(self):
+        pr = wild.classify(self.repo, self.node())
+        projects = [
+            {
+                "repo": str(i),
+                "url": "https://example.invalid",
+                "primary": [dict(pr, pr_number=j, merge_strategy="squash" if j else "rebase_ff") for j in range(40)],
+            }
+            for i in range(5)
+        ]
+        for p in projects:
+            for j, item in enumerate(p["primary"]):
+                folder = wild.location(self.root, p, item)
+                if j < 36:
+                    wild.write(folder / "baseline.json", {"green": True})
+                    doc = document("UNPROVEN" if j else "NOT_DONE", "cap" if j else "budget")
+                    wild.write(folder / "primary.json", {"receipt": doc, "model_label": "hidden"})
+                    if not j:
+                        wild.write(folder / "repeat.json", {"receipt": doc})
+                        wild.write(folder / "paired.json", {"receipt": document("DONE")})
+                elif j == 36:
+                    wild.write(folder / "baseline.json", {"error": "build"})
+                elif j == 37:
+                    wild.write(folder / "baseline.json", {"green": False})
+                elif j == 38:
+                    wild.write(folder / "baseline.json", {"green": False})
+                    wild.write(folder / "retry.json", {"green": True})
+        report = wild.report(projects, self.root)
+        self.assertTrue(report["health"]["green"])
+        self.assertEqual(report["total"], 200)
+        self.assertEqual(report["objections"], 180)
+        self.assertEqual(report["rules"]["V001"], 180)
+        self.assertEqual(report["p003_functions"], {"budget:gap": 5, "cap:gap": 175})
+        self.assertEqual(report["repeatability"]["compared"], 5)
+        self.assertEqual(report["partial_share"], 5 / 200)
+        self.assertEqual(report["paired"][0]["full"], "DONE")
+        self.assertNotIn("wrong", json.dumps(report))
+        for key in ("infra", "missing", "broken", "flaky"):
+            self.assertEqual(report[key], 5)
+        wild.sheet(projects, self.root)
+        path = self.root / "labels.csv"
+        self.assertNotIn("hidden", path.read_text())
+        with path.open() as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual(len(rows), 180)
+        self.assertTrue(all(not row["human_label"] and not row["human_reason"] for row in rows))
+
+        def baseline(i, j, green):
+            wild.write(
+                wild.location(self.root, projects[i], projects[i]["primary"][j]) / "baseline.json", {"green": green}
+            )
+
+        baseline(0, 35, False)
+        self.assertFalse(wild.report(projects, self.root)["health"]["green"])
+        baseline(0, 34, False)
+        baseline(1, 37, True)
+        baseline(1, 38, True)
+        totals = wild.report(projects, self.root)
+        self.assertEqual(totals["green"], 180)
+        self.assertFalse(totals["health"]["green"])
