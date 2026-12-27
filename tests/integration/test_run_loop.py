@@ -569,8 +569,11 @@ class CrashTest(RunCase):
         while not any(file.stat().st_size for file in self.root.glob(logs)) and time.monotonic() < deadline:
             time.sleep(0.02)
         self.assertEqual(json.loads(run_cli(["status", "--format", "json"], self.root)[1])["state"], "RUNNING")
-        ps = subprocess.run(["ps", "-A", "-o", "ppid=,pid="], capture_output=True, text=True, check=True).stdout
-        agents = [int(pid) for ppid, pid in map(str.split, ps.splitlines()) if int(ppid) == process.pid]
+        ps = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid="], capture_output=True, text=True, check=True).stdout
+        # Session leaders only: on macOS a ``ps`` sample is also a child, and it is already gone after the kill.
+        agents = [
+            int(pid) for pid, ppid, pgid in map(str.split, ps.splitlines()) if int(ppid) == process.pid and pid == pgid
+        ]
         process.kill()
         process.wait()
         for pid in agents:  # nobody is left to do it
