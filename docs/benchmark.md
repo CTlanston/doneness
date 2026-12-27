@@ -173,10 +173,102 @@ Every report of a missed fake or a false alarm becomes a case before it becomes 
 
 Your own corpus works too: `doneness bench --corpus path/to/cases --check`.
 
+## Tier W — wild replay protocol
+
+The five preregistered candidates are [Jinja](https://github.com/pallets/jinja),
+[structlog](https://github.com/hynek/structlog), [Tenacity](https://github.com/jd/tenacity),
+[more-itertools](https://github.com/more-itertools/more-itertools) and [pluggy](https://github.com/pytest-dev/pluggy).
+The six projects used for tuning are excluded.
+
+### Replay results and limitations
+
+The [replay report](../tools/wild/report.json) records 200 valid receipts, with 150 DONE, 38 NOT_DONE
+and 12 UNPROVEN. The gate objected to **50 of 200 PRs (25%)** in these environments. Launch Gate 3
+remains open pending independent human labels.
+
+The first pass had 145 green baselines. After correcting the Tenacity, pluggy and Jinja environments,
+43 of the 55 broken baselines turned green, bringing the total to 188. A second Jinja correction
+recovered the remaining 12, reaching 200. Each retry preserved green results and archived the broken
+attempts. The report reconstructs these counts from the archived baselines.
+
+**A green baseline means the suite exited zero.** Individual tests can still skip. The structlog
+environments lacked Rich and better-exceptions. A `V001` finding can therefore say that changed tests
+passed after a revert even when those tests skipped. In structlog #717 the gate reported
+`SKIPPED [2] tests/test_dev.py:686: Needs Rich.` inside the changed lines. For #802, #794 and #849,
+the suite had respectively one, three and one more skips than the preceding sampled merge, with no
+increase in passes. These counts leave the affected tests unidentified. Intervening commits or
+environment differences could explain the changes. The original receipts stand. Any future replay
+with optional dependencies must archive the originals and cover all 40 structlog primary PRs together.
+
+### Reproduction
+
+Run `python3 tools/wild_replay.py select` with read access through GitHub CLI, Git, uv and Bubblewrap.
+Selection checks public permissive Python projects and times an isolated standalone suite at the newest
+qualifying merge. Installation must succeed and the suite must pass in under 60 seconds. Before any replay,
+review and commit the generated `tools/wild/manifest.json` and pass the clean-room check.
+
+- Consider merges strictly before 2026-12-26 00:00 UTC, newest first, breaking ties by higher PR number.
+  Require a Python test and a separate Python source file. Files in test or tests directories and files named
+  test.py, test_*.py, *_test.py or conftest.py count as tests. Freeze the newest 40 qualifying PRs per project
+  for measurement and the next 40 as an untouched holdout. Never substitute another PR for a failed run.
+- After preregistration, use `run --out-dir DIR --repeat-sample 10` with the same script and an external
+  evidence directory. Resume with the same command. Each stage gets a fresh environment and editable install.
+  Prefer locked dependencies, otherwise limit packages to the commit timestamp. Only installation gets network
+  access and mounts the disposable wheel cache at `DIR/.uv-cache`. Standalone tests run separately from the
+  gate. Retry a failed baseline once to identify flakes.
+- After each environment correction, add `--retry-broken-baselines` once to archive failed non-flaky
+  baselines, logs and dependent receipts beside the originals and rerun those PRs. Resume interruptions
+  without the flag. Keep green baselines. Use Tenacity’s declared test extra and preserve Pluggy’s
+  build-generated version module when present. Jinja locks pinning pytest 6 or 7 use uv-managed CPython
+  3.11, except locks with `py==1.10.0` which need 3.10 for vendored apipkg. Provision both with
+  `uv python install 3.10 3.11` before replay. Jinja pytest 6 environments also install
+  `setuptools==65.5.1` for `pkg_resources`. Only the 55 remeasured primary receipts record the test interpreter
+  in `dependencies.python`. The manifest Python version identifies the host used for the gate.
+- Verify the import path before checking the first parent with the frozen default gate, JSON output and no claim.
+  For multi-commit rebases or fast-forwards that cover only the final commit, also check the full range in
+  a fresh checkout. Keep this comparison separate. Single-commit rewritten tips are classified as squashes
+  since the two histories can be indistinguishable. Repeat ranks 1 and 21 per project and compare verdicts,
+  scope and sorted finding fingerprints. Inspect budget-related `P003` changes separately for timing effects.
+- Use `report --out-dir DIR`. Count one objection for each NOT_DONE or UNPROVEN receipt, regardless of the
+  number of findings. Keep all 200 PRs in the denominator and report missing outcomes, infrastructure failures,
+  broken or flaky baselines, and cap and time limits separately. Both green baselines and valid receipts must
+  reach 180 overall and 35 per project. A missing verdict carries no evidence of success.
+- Use `sheet --out-dir DIR` after replay. This creates `labels.csv` exclusively. Archive an existing
+  sheet before regenerating it. Keep any advisory labels separate.
+
+### Human review of skipped tests
+
+Read the diff and the primary receipt linked by each row. The sheet compares pytest skip locations
+in the gate's original `exec` output with the changed test paths and line ranges. The revert receipt
+has only suite counts. The gate groups expected failures with skips. A blank count means unavailable.
+
+| `changed_test_skip_status` | Evidence |
+|---|---|
+| `changed_line` | A reported skip location falls within a changed test range. |
+| `same_file_only` | A skip was reported elsewhere in a changed test file. Check decorators and fixtures. |
+| `unattributed` | The suite reported skips with no matching location in the saved output. |
+| `none_reported` | The suite reported zero skips. Collection of each changed test remains unverified. |
+| `unknown` | Neither a matching location nor a skip count was available. |
+
+`more_skips_same_passes` gives the preceding sampled PR's counts when skips rose and passes stayed
+flat. Use it as a prompt to inspect the tests. Neither this comparison nor matching exec and revert
+totals establishes which tests ran.
+
+Keep every PR in the 200 and every objection in the 50, including unresolved skips. Assign one label
+per objection and give a one-line reason citing the relevant test, skip or independent finding.
+
+- **Real gap** requires independent evidence of a substantive gap, even if another finding rests on a skip.
+- **Wrong** applies when review establishes that the objection is unfounded, including when a missing
+  harness dependency alone prevented adequate tests from running and no other finding supports the objection.
+- **Debatable** applies when the available evidence leaves the objection unresolved, including when
+  a possible skip prevents judging whether the tests distinguish the reverted implementation.
+
+If more than one objection in ten is wrong, add regression cases, fix the rules and repeat the
+measurement before launch.
+
 ## What is not measured yet
 
-- **How often the gate objects to changes that careful people have merged.** That takes recent pull requests of public
-  projects, their dependencies, and somebody who reads every objection.
+- **How often the gate's objections to merged changes are wrong.** This requires human review of every objection.
 - **How often real agents say "done" when hidden tests fail**, and how much of that the gate stops.
 
 Neither number exists, so this page has no estimate of it.
