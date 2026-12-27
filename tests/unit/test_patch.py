@@ -1,9 +1,11 @@
 """The journaled patch: whatever happens during an experiment, the files come back."""
 
+import ctypes
 import json
 import os
 import signal
 import stat
+import struct
 import subprocess
 import sys
 import textwrap
@@ -181,6 +183,50 @@ class TimestampTest(PatchCase):
             with Patch(self.root, {"a.py": b"longer than before\n"}):
                 pass
         self.assert_untouched()
+
+
+class DarwinProcessStartTest(unittest.TestCase):
+    """macOS has no /proc. A stand-in for libproc lets the code that reads its answer run everywhere."""
+
+    PID = 4321
+    SIZE = 136  # sizeof(struct proc_bsdinfo)
+
+    def process_start(self, filled=SIZE, answered_pid=PID):
+        answer = bytearray(self.SIZE)
+        struct.pack_into("=I", answer, 12, answered_pid)  # pbi_pid
+        struct.pack_into("=QQ", answer, 120, 1_700_000_000, 42)  # pbi_start_tvsec, pbi_start_tvusec
+
+        def proc_pidinfo(pid, flavor, arg, buffer, size):
+            ctypes.memmove(buffer, bytes(answer), len(answer))
+            return filled
+
+        with mock.patch.object(ctypes, "CDLL") as cdll:
+            native = cdll.return_value.proc_pidinfo
+            native.side_effect = proc_pidinfo
+            started = patch._process_start_darwin(self.PID)
+        cdll.assert_called_once_with("/usr/lib/libproc.dylib", use_errno=True)
+        self.assertEqual(native.call_args.args[:3], (self.PID, 3, 0))  # 3 is PROC_PIDTBSDINFO
+        self.assertEqual(native.call_args.args[4], self.SIZE)
+        self.assertEqual(
+            native.argtypes, [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+        )
+        self.assertIs(native.restype, ctypes.c_int)
+        return started
+
+    def test_the_start_time(self):
+        self.assertEqual(self.process_start(), "1700000000.000042")
+
+    def test_a_short_read(self):
+        for filled in (-1, 0, self.SIZE - 1):
+            with self.subTest(filled=filled):
+                self.assertIsNone(self.process_start(filled=filled))
+
+    def test_the_answer_is_about_another_process(self):
+        self.assertIsNone(self.process_start(answered_pid=self.PID + 1))
+
+    def test_libproc_cannot_be_loaded(self):
+        with mock.patch.object(ctypes, "CDLL", side_effect=OSError("not there")):
+            self.assertIsNone(patch._process_start_darwin(self.PID))
 
 
 class CrashTest(PatchCase):

@@ -15,9 +15,9 @@ keywords = ["ai-agents", "coding-agents", "verification", "mutation-testing", "c
 classifiers = ["Programming Language :: Python :: 3", "Operating System :: POSIX", "Topic :: Software Development :: Testing"]
 
 [project.urls]
-Homepage = "https://github.com/your-org/doneness"
-Changelog = "https://github.com/your-org/doneness/blob/main/CHANGELOG.md"
-Issues = "https://github.com/your-org/doneness/issues"
+Homepage = "https://github.com/CTlanston/doneness"
+Changelog = "https://github.com/CTlanston/doneness/blob/main/CHANGELOG.md"
+Issues = "https://github.com/CTlanston/doneness/issues"
 
 [project.scripts]
 doneness = "doneness.cli:entrypoint"

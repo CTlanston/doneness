@@ -1,6 +1,6 @@
 # doneness
 
-[![ci](https://github.com/your-org/doneness/actions/workflows/ci.yml/badge.svg)](https://github.com/your-org/doneness/actions/workflows/ci.yml)
+[![ci](https://github.com/CTlanston/doneness/actions/workflows/ci.yml/badge.svg)](https://github.com/CTlanston/doneness/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/doneness)](https://pypi.org/project/doneness/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![dependencies: 0](https://img.shields.io/badge/dependencies-0-brightgreen)](pyproject.toml)

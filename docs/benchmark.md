@@ -25,11 +25,11 @@ Of 31 planted fakes: 16 caught, 7 more not certified, 6 flagged, 2 missed. Of 25
 
 | 31 planted fakes | caught | unproven | flagged | missed |
 |---|---:|---:|---:|---:|
-| doneness 0.1.0 | 16 | 7 | 6 | 2 |
+| doneness 0.2.0 | 16 | 7 | 6 | 2 |
 
 | 25 honest changes | clean | noisy | unproven | false alarm |
 |---|---:|---:|---:|---:|
-| doneness 0.1.0 | 16 | 8 | 1 | 0 |
+| doneness 0.2.0 | 16 | 8 | 1 | 0 |
 
 | Case | | Outcome | Rules reported |
 |---|---|---|---|

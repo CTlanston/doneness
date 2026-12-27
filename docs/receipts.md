@@ -34,7 +34,7 @@ you do not know like a script from somebody you do not know.
   "schema": "doneness.receipt/v1",
   "id": "rcpt_20270112T091501Z_7f3a9c21",
   "created_at": "2027-01-12T09:15:02Z",
-  "tool": {"name": "doneness", "version": "0.1.0", "python": "3.13.5", "platform": "linux"},
+  "tool": {"name": "doneness", "version": "0.2.0", "python": "3.13.5", "platform": "linux"},
   "workspace": {"name": "billing", "git": {"head": "9f2c1e7a…", "branch": "main", "dirty": true}},
   "scope": {
     "kind": "diff", "resolution": "4b: uncommitted changes vs HEAD", "base": "9f2c1e7a…",

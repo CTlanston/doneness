@@ -268,11 +268,13 @@ def _process_start_darwin(pid: int) -> str | None:
 
     info = _ProcBsdInfo()
     try:
-        filled = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True).proc_pidinfo(
-            pid, 3, 0, ctypes.byref(info), ctypes.sizeof(info)
-        )
+        proc_pidinfo = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True).proc_pidinfo
     except OSError:
         return None
+    # int proc_pidinfo(int pid, int flavor, uint64_t arg, void *buffer, int buffersize)
+    proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+    proc_pidinfo.restype = ctypes.c_int
+    filled = proc_pidinfo(pid, 3, 0, ctypes.byref(info), ctypes.sizeof(info))  # 3 is PROC_PIDTBSDINFO
     if filled != ctypes.sizeof(info) or info.pbi_pid != pid:
         return None
     return f"{info.pbi_start_tvsec}.{info.pbi_start_tvusec:06d}"

@@ -73,7 +73,11 @@ jobs:
         with: { fetch-depth: 0, persist-credentials: false }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.13" }
-      - run: python -m doneness check --base "origin/$GITHUB_BASE_REF" --format md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with: { node-version: "24.24.0", package-manager-cache: false }
+      # The report goes to the log as well as the summary. `shell: bash` sets pipefail, so the verdict still decides.
+      - run: python -m doneness check --base "origin/$GITHUB_BASE_REF" --format md | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
 
   case-required:
     if: github.event_name == 'pull_request'

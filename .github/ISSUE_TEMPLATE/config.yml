@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Question or idea
-    url: https://github.com/your-org/doneness/discussions
+    url: https://github.com/CTlanston/doneness/discussions
     about: Questions, ideas and setups you would like to share go to Discussions.
   - name: Security problem
-    url: https://github.com/your-org/doneness/security/advisories/new
+    url: https://github.com/CTlanston/doneness/security/advisories/new
     about: Report it privately. SECURITY.md says what counts as one.

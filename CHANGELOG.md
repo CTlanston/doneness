@@ -4,7 +4,7 @@ Every release has the same three headings, because users ask two questions first
 it no longer complain about? Versions follow [Semantic Versioning](https://semver.org); while the major version is 0,
 a minor release may add rules or raise a default severity.
 
-## 0.2.0-dev [Unreleased]
+## [0.2.0] - 2026-12-27
 
 ### Catches more
 

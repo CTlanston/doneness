@@ -3,6 +3,7 @@
 import builtins
 import json
 import os
+import re
 import select
 import signal
 import subprocess
@@ -409,11 +410,12 @@ class ProcessTest(CliCase):
                 )
                 # Read while the slave is still open. macOS discards the master buffer if the slave is closed first.
                 text = b""
-                deadline = time.monotonic() + 2
+                verdict = re.compile(rb"DONE(?:\x1b\[0m)? [^\r\n]* receipt [^\r\n]+\.md\r?\n")
+                deadline = time.monotonic() + 10
                 while time.monotonic() < deadline:
                     ready, _, _ = select.select([ours], [], [], 0.1)
                     if not ready:
-                        if text:
+                        if verdict.search(text):
                             break
                         continue
                     try:
@@ -425,6 +427,7 @@ class ProcessTest(CliCase):
                     text += chunk
                 os.close(theirs)
                 os.close(ours)
+                self.assertRegex(text, verdict)  # no colour means nothing unless the output arrived
                 self.assertEqual((done.returncode, b"\x1b[" in text), (0, coloured))
 
     def test_an_interrupt_from_the_keyboard(self):

@@ -9,7 +9,7 @@ You need Python 3.11 or newer and git. For the JavaScript and TypeScript tests a
 `PATH`. Set `DONENESS_REQUIRE_NODE=1` to make the test suite fail if Node 24.x is unavailable.
 
 ```bash
-git clone https://github.com/your-org/doneness && cd doneness
+git clone https://github.com/CTlanston/doneness && cd doneness
 python3 -m doneness demo
 python3 -m unittest discover -s tests -t .                 # everything, about three minutes
 python3 -m unittest discover -s tests/unit -t .            # about a minute and a half
