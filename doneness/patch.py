@@ -14,11 +14,13 @@ real. In exchange, every change is journaled before it is made:
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import json
 import math
 import os
 import shutil
 import stat
+import sys
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -225,12 +227,55 @@ def _discard_journal(root: Path) -> None:
 
 
 def _process_start(pid: int) -> str | None:
-    """Start time of a process, where /proc has it. Tells a live owner from a reused process id."""
+    """Start time of a process. Tells a live owner from a reused process id."""
     data = util.read_bytes(f"/proc/{pid}/stat")
-    if data is None:
+    if data is not None:
+        fields = data.rpartition(b")")[2].split()
+        return fields[19].decode("ascii") if len(fields) > 19 else None
+    if sys.platform == "darwin":
+        return _process_start_darwin(pid)
+    return None
+
+
+def _process_start_darwin(pid: int) -> str | None:
+    """Start time from ``proc_pidinfo``. macOS has no ``/proc``."""
+
+    class _ProcBsdInfo(ctypes.Structure):
+        _fields_ = [
+            ("pbi_flags", ctypes.c_uint32),
+            ("pbi_status", ctypes.c_uint32),
+            ("pbi_xstatus", ctypes.c_uint32),
+            ("pbi_pid", ctypes.c_uint32),
+            ("pbi_ppid", ctypes.c_uint32),
+            ("pbi_uid", ctypes.c_uint32),
+            ("pbi_gid", ctypes.c_uint32),
+            ("pbi_ruid", ctypes.c_uint32),
+            ("pbi_rgid", ctypes.c_uint32),
+            ("pbi_svuid", ctypes.c_uint32),
+            ("pbi_svgid", ctypes.c_uint32),
+            ("rfu_1", ctypes.c_uint32),
+            ("pbi_comm", ctypes.c_char * 16),
+            ("pbi_name", ctypes.c_char * 32),
+            ("pbi_nfiles", ctypes.c_uint32),
+            ("pbi_pgid", ctypes.c_uint32),
+            ("pbi_pjobc", ctypes.c_uint32),
+            ("e_tdev", ctypes.c_uint32),
+            ("e_tpgid", ctypes.c_uint32),
+            ("pbi_nice", ctypes.c_int32),
+            ("pbi_start_tvsec", ctypes.c_uint64),
+            ("pbi_start_tvusec", ctypes.c_uint64),
+        ]
+
+    info = _ProcBsdInfo()
+    try:
+        filled = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True).proc_pidinfo(
+            pid, 3, 0, ctypes.byref(info), ctypes.sizeof(info)
+        )
+    except OSError:
         return None
-    fields = data.rpartition(b")")[2].split()
-    return fields[19].decode("ascii") if len(fields) > 19 else None
+    if filled != ctypes.sizeof(info) or info.pbi_pid != pid:
+        return None
+    return f"{info.pbi_start_tvsec}.{info.pbi_start_tvusec:06d}"
 
 
 def _is_alive(journal: dict[str, Any]) -> bool:

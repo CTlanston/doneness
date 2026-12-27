@@ -270,12 +270,19 @@ class ParserTest(unittest.TestCase):
         self.assertIsNone(proc.parse_vm_stat("Pages free: 1."))
 
     def test_both_samplers_see_this_process(self):
-        for name in ("proc", "ps"):
-            with self.subTest(sampler=name):
-                sample = proc.sample_group(os.getpgrp(), name)
-                self.assertGreater(sample.rss_kb, 5000)
-                self.assertGreaterEqual(sample.alive, 1)
-        self.assertIsNone(proc.sample_group(os.getpgrp(), "none"))
+        group = os.getpgrp()
+        if sys.platform == "linux":
+            sample = proc.sample_group(group, "proc")
+            self.assertIsNotNone(sample)
+            self.assertGreater(sample.rss_kb, 5000)
+            self.assertGreaterEqual(sample.alive, 1)
+        else:
+            self.assertIsNone(proc.sample_group(group, "proc"))  # macOS has no /proc
+        sample = proc.sample_group(group, "ps")
+        self.assertIsNotNone(sample)
+        self.assertGreater(sample.rss_kb, 5000)
+        self.assertGreaterEqual(sample.alive, 1)
+        self.assertIsNone(proc.sample_group(group, "none"))
         self.assertEqual(proc.pick_sampler(), "proc" if sys.platform == "linux" else "ps")
 
     def test_supervision_works_with_the_portable_sampler(self):

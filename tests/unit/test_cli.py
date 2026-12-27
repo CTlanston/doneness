@@ -3,6 +3,7 @@
 import builtins
 import json
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -406,13 +407,23 @@ class ProcessTest(CliCase):
                     stderr=subprocess.DEVNULL,
                     check=False,
                 )
-                os.close(theirs)
+                # Read while the slave is still open. macOS discards the master buffer if the slave is closed first.
                 text = b""
-                try:
-                    while chunk := os.read(ours, 65536):
-                        text += chunk
-                except OSError:  # how Linux reports that the other end was closed
-                    pass
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline:
+                    ready, _, _ = select.select([ours], [], [], 0.1)
+                    if not ready:
+                        if text:
+                            break
+                        continue
+                    try:
+                        chunk = os.read(ours, 65536)
+                    except OSError:  # how Linux reports that the other end was closed
+                        break
+                    if not chunk:
+                        break
+                    text += chunk
+                os.close(theirs)
                 os.close(ours)
                 self.assertEqual((done.returncode, b"\x1b[" in text), (0, coloured))
 

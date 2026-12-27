@@ -498,10 +498,14 @@ class InterruptTest(RunCase):
             time.sleep(0.01)
 
     def groups(self):
-        """Process groups that the run has started and that still exist."""
-        done = subprocess.run(["ps", "-A", "-o", "ppid=,pgid="], capture_output=True, text=True, check=True)
-        rows = [tuple(map(int, line.split())) for line in done.stdout.splitlines()]
-        return {pgid for ppid, pgid in rows if ppid == self.process.pid}
+        """Process groups that the run has started and that still exist.
+
+        Supervised children lead a session of their own, so their pid is their pgid. On macOS the supervisor
+        also starts ``ps`` to sample the group; that child stays in this process group and is not a leftover.
+        """
+        done = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid="], capture_output=True, text=True, check=True)
+        rows = [tuple(map(int, line.split())) for line in done.stdout.splitlines() if line.split()]
+        return {pgid for pid, ppid, pgid in rows if ppid == self.process.pid and pid == pgid}
 
     def interrupt(self, signum):
         groups = self.groups()

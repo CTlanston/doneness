@@ -229,7 +229,7 @@ build-backend = "setuptools.build_meta"
             calls.append(cmd)
             if runtime:
                 i = args.index("/historical")
-                expected = self.root / f"cpython-{runtime}-linux-x86_64-gnu"
+                expected = (self.root / f"cpython-{runtime}-linux-x86_64-gnu").resolve()
                 self.assertEqual(args[i - 2 : i], ["--ro-bind", str(expected)])
             else:
                 self.assertNotIn("/historical", args)
