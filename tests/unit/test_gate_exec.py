@@ -108,12 +108,41 @@ class AcceptanceCommandTest(ExecCase):
 class EnvironmentTest(ExecCase):
     SHOW = f"{sys.executable} -c 'import json, os; print(json.dumps(dict(os.environ)))'"
 
+    def assert_settings(self, seen):
+        problems = []
+        for name in ("MY_SETTING", "PYTHONDONTWRITEBYTECODE"):
+            if name not in seen:
+                problems.append(f"{name} (missing)")
+            elif seen[name] != "1":
+                problems.append(f"{name} (wrong)")
+        if problems:
+            self.fail(", ".join(problems))
+
+    def test_setting_failures_report_only_mismatched_names(self):
+        secret = "dummy-secret"
+        for seen, expected in (
+            ({"MY_SETTING": secret, "PYTHONDONTWRITEBYTECODE": "1"}, "MY_SETTING (wrong)"),
+            ({"MY_SETTING": "1", "PYTHONDONTWRITEBYTECODE": secret}, "PYTHONDONTWRITEBYTECODE (wrong)"),
+            (
+                {"MY_SETTING": secret, "PYTHONDONTWRITEBYTECODE": secret},
+                "MY_SETTING (wrong), PYTHONDONTWRITEBYTECODE (wrong)",
+            ),
+            ({"MY_SETTING": "1"}, "PYTHONDONTWRITEBYTECODE (missing)"),
+            ({"PYTHONDONTWRITEBYTECODE": secret}, "MY_SETTING (missing), PYTHONDONTWRITEBYTECODE (wrong)"),
+        ):
+            with self.subTest(expected=expected):
+                with self.assertRaises(AssertionError) as failure:
+                    self.assert_settings(seen)
+                message = str(failure.exception)
+                self.assertNotIn(secret, message)
+                self.assertEqual(message, expected)
+
     def test_what_the_tests_see(self):
         with mock.patch.dict(os.environ, {"MY_SETTING": "1", "DONENESS_RUN_ID": "run_x"}):
             inherited = dict(os.environ)  # before the run: what doneness adds is not inherited
             self.run_on({"a.py": ""}, self.SHOW)
         seen = json.loads(self.ctx.baseline.text)
-        self.assertEqual((seen["MY_SETTING"], seen["PYTHONDONTWRITEBYTECODE"]), ("1", "1"))
+        self.assert_settings(seen)
         self.assertIn("PYTHONPYCACHEPREFIX", seen.keys())
         # An inherited value may name the project, as GITHUB_REPOSITORY does in CI. What doneness sets may not.
         # Only the names of variables are compared, so that a failure does not print the values, which may be secret.
