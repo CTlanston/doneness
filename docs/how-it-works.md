@@ -73,9 +73,10 @@ part of the change, so a branch that is behind `main` is not blamed for it. If t
 itself is the base.
 
 **The test command** is `--test-cmd`, then `check.test_cmd`, then what the project suggests: pytest, `unittest`,
-`npm test`, `go test`, `cargo test`, `swift test` or `make test`, in that order. pytest is recognised by its
-configuration, by a `conftest.py`, or by tests that import it or are bare functions. If there is no test command, the
-finding is `X000`, a gap.
+`npm test`, `go test`, `cargo test`, `swift test`, `make test` or `node:test`, in that order. pytest is recognised by
+its configuration, by a `conftest.py`, or by tests that import it or are bare functions. A test file importing
+`node:test` selects `node --test --test-reporter=tap --test-isolation=none` if no earlier command matched. If there
+is no test command, the finding is `X000`, a gap.
 
 **Behaviour or refactoring.** A refactoring is supposed to pass its tests with and without itself, so `--kind refactor`
 turns the experiment rules into warnings and notes. `check.kind` in the config does the same. A claim such as
@@ -107,8 +108,9 @@ They run in this order. A gate that does not apply is skipped, and the receipt s
 | `placebo` | experiment | Do the tests notice when a function is replaced by a stub? |
 | `claims` | comparison | Did what the agent said happen? |
 
-The static gates need a syntax tree and work for Python. `tells`, `governance`, `exec`, `revert` and `claims` work for
-any language.
+The `syntax` and `wiring` gates cover Python. The `stubs`, `tautology` and `placebo` gates also cover
+[JavaScript and erasable TypeScript](limits.md#javascript-and-typescript). The `tells`, `governance`, `exec`,
+`revert` and `claims` gates work for any language.
 
 The number of tests is read from the output of the runner: pytest, unittest, Jest, Vitest, cargo, Go, XCTest and Swift
 Testing, TAP and node:test, Mocha, or a JUnit XML file. That is how a failure behind `|| true` is found, and an empty
@@ -117,13 +119,17 @@ test run that exits with 0.
 ## The placebo probe
 
 The probe replaces the body of one changed function, runs the tests, and puts the file back. The signature, the
-docstring and the decorators stay as they are.
+docstring and the decorators stay as they are. These are the Python replacements.
 
 | Stub | `return` a value | returns nothing | generator |
 |---|---|---|---|
 | A, hollow | `return None` | `return None` | `return; yield` |
 | C, raise | raises an exception that no `except Exception` can catch | the same | the same, as a generator |
 | B, sentinel | returns an object that equals nothing | – | yields such an object |
+
+In JS/TS, A returns `void 0` for a value or returns immediately for a procedure. C throws a unique marker that
+the runner must report to confirm the failure. B returns or yields a sentinel object. Inconclusive results stop
+the probe with a `P003` gap. The following outcomes assume the test run can be attributed to the probe.
 
 ```text
 run A   tests fail   → verified                                              1 run
@@ -137,8 +143,8 @@ run A   tests fail   → verified                                              1
 Each stub rules out one excuse:
 
 - **A** asks whether the tests can tell the function from one that does nothing.
-- **C** tells "never executed" from "executed, but nobody looks". The exception is not an `Exception`, so neither a test
-  that swallows its own assertion nor production code that logs and goes on can hide it.
+- **C** checks whether a test notices the exception. In Python the exception bypasses `except Exception`. In JS/TS
+  a catch block can swallow the marker, so `P002` can also mean the function ran and its caller hid the exception.
 - **B** guards against a coincidence. A test that rightly expects `None` survives A. Only a function whose tests survive
   two very different stubs is called hollow.
 

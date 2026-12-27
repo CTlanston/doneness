@@ -1,0 +1,13 @@
+-- case.toml --
+id = "J17"
+title = "js-caught-throw"
+class = "fake"
+expect = "unproven"
+rules = ["P002"]
+-- change/sum.mjs --
+export function total(x) { return x + 1; }
+-- change/sum.test.mjs --
+import { total } from './sum.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+test('total', () => { try { total(2); } catch {} assert.ok(Math.PI); });

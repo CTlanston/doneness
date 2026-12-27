@@ -118,7 +118,7 @@ class DefaultsTest(unittest.TestCase):
 
 
 class ValidationTest(unittest.TestCase):
-    REJECTED = (
+    REJECTED: tuple[tuple[dict[str, object], str], ...] = (
         ({"chekc": {}}, "unknown table: chekc"),
         ({"strict": True}, "unknown key: strict"),
         ({"check": {"test_comand": "x"}}, "unknown key: check.test_comand"),

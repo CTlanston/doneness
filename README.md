@@ -51,7 +51,7 @@ doneness demo · "fake" — an agent says it is done. Is it?          offline ·
 ```
 
 It comes with adapters and Stop hooks for Claude Code and Codex CLI, and takes any other agent that you can start from a
-shell. Python 3.11+, standard library only.
+shell. It runs on Python 3.11+ with the standard library. JavaScript and TypeScript analysis also needs Node 24.x.
 
 ### What just happened
 
@@ -209,6 +209,9 @@ The job fails unless the verdict is `DONE`. It judges what the branch did since 
 excuse itself: if it adds a waiver for its own findings or edits `doneness.toml`, it is `NOT DONE`, and a person has to
 decide. [What a maintainer can accept](docs/hooks.md#what-a-maintainer-can-accept) says how.
 
+For a JavaScript or TypeScript project, put Node 24.x on `PATH` before the check and install the project's test
+dependencies. The parser uses the copy of Node installed outside the workspace.
+
 ## A receipt
 
 Every check writes one, as JSON and as Markdown to paste into a pull request.
@@ -281,6 +284,12 @@ These are planted cases. They show the mechanisms work; they do not measure how 
 The two misses are part of the corpus and printed with every result: code that special-cases the input of its test (F26),
 and a tested function that nothing calls (F27). [docs/benchmark.md](docs/benchmark.md) lists every case and shows what each
 probe is worth.
+
+The JavaScript and TypeScript cases have a separate scorecard. Run them from a clone with Node 24.x installed.
+
+```bash
+python3 -m doneness bench --corpus doneness/data/corpus-js --check
+```
 
 ## How it compares
 
@@ -362,12 +371,13 @@ T003 = "block"                            # a skipped test is not acceptable her
   function is correct.
 - **It can be fooled by special-casing.** Code that returns the right answer only for the inputs its tests use passes
   every probe. That is a documented miss in the benchmark. Use `doneness run` so that another vendor's model reviews it.
-- **Deep analysis is Python-only in 0.1.** Other languages get the language-agnostic gates: the test run, the revert
-  probe, claim checking and governance.
+- **Function probes cover Python, JavaScript and erasable TypeScript.** Without Node 24.x, changes that need the
+  JS/TS parser have a `P003` gap and an otherwise green check ends `UNPROVEN`. The test run, revert probe, claim
+  checking and governance work across languages.
 - **Probes cost test runs.** Up to three per changed function, capped by count and by a time budget. What the time is too
   short for ends as `UNPROVEN`, so a slow suite needs a faster probe command (`check.placebo.test_cmd`). Functions beyond
   the cap, 20 in `check` and 8 in a hook, are only listed in the receipt, unless you pass `--require-full-probe`.
-- **Wiring is traced between modules, not functions.** A tested function that nothing calls is not noticed yet.
+- **Wiring follows Python imports.** A tested function that nothing calls can go unnoticed.
 - **It runs your tests in place.** Files are patched and restored byte for byte, with a journal that survives a crash.
   Do not edit files while a check is running.
 - **It is tamper-evident, not tamper-proof.** An agent with write access can attack the tool itself. For more certainty,
@@ -406,8 +416,9 @@ No tokens for the gate. Time: one test run, one revert run, and up to three runs
 120 seconds, or 45 in hook mode. When that is not enough, the verdict is `UNPROVEN` and says so.
 
 **Does it work with pytest? Jest? Go?**
-The executed gates work with any command that exits non-zero on failure. Test counts are read from pytest, unittest, Jest,
-Vitest, cargo, Go, XCTest, TAP, Mocha and JUnit XML. The placebo probe needs Python in 0.1.
+The test run and revert probe work with any command that exits non-zero on failure. Test counts are read from pytest,
+unittest, Jest, Vitest, cargo, Go, XCTest, TAP, Mocha and JUnit XML. JS/TS placebo probes need identifiable test results
+from Jest, Vitest or TAP from `node:test`. Inconclusive results leave a `P003` gap.
 
 **Can an agent cheat?**
 A lazy or over-eager one, no: waivers, config edits, deleted tests and masked exit codes are all findings. A deliberately
@@ -416,10 +427,11 @@ hostile one with write access to the tool, yes. See [Limits](#limits).
 **Does it phone home?**
 No. There is no network code in the package, and a test enforces it.
 
-**Why Python, if my project is TypeScript?**
-A real syntax tree, a real process supervisor and a test suite without dependencies were all in Python's standard library.
-TypeScript is the first item on the list for later; what a language has to provide is described in one small file,
-[`doneness/langs/base.py`](doneness/langs/base.py).
+**How do I check a TypeScript project?**
+Run `doneness check` with Node 24.x on `PATH`. Node strips types that can be erased without rewriting the code.
+For tests using `node:test`, the built-in fallback is `node --test --test-reporter=tap --test-isolation=none`.
+If your usual test command prints a different report, set `check.placebo.test_cmd` to a command that prints TAP,
+Jest or Vitest results. See [supported syntax and runners](docs/limits.md#javascript-and-typescript).
 
 ## Contributing
 

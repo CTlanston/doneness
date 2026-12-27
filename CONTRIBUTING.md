@@ -5,7 +5,8 @@ open a *missed fake* or a *false alarm* with the receipt.
 
 ## Getting started
 
-You need Python 3.11 or newer and git. There is nothing to install.
+You need Python 3.11 or newer and git. For the JavaScript and TypeScript tests and benchmarks, put Node 24.x on
+`PATH`. Set `DONENESS_REQUIRE_NODE=1` to make the test suite fail if Node 24.x is unavailable.
 
 ```bash
 git clone https://github.com/your-org/doneness && cd doneness
@@ -13,7 +14,8 @@ python3 -m doneness demo
 python3 -m unittest discover -s tests -t .                 # everything, about three minutes
 python3 -m unittest discover -s tests/unit -t .            # about a minute and a half
 python3 -m unittest tests.unit.test_gate_placebo           # one module
-python3 -m doneness bench --check                          # the corpus
+python3 -m doneness bench --check                          # Python
+python3 -m doneness bench --corpus doneness/data/corpus-js --check  # JavaScript and TypeScript
 ```
 
 The tests need no network and never start a real agent. They keep all state in temporary directories.
@@ -22,7 +24,8 @@ The tests need no network and never start a real agent. They keep all state in t
 
 Every report of a missed fake or a false alarm becomes a case of the benchmark before it becomes a fix:
 
-1. Add one file to `doneness/data/corpus/fakes/` or `doneness/data/corpus/honest/`.
+1. Add one file to `doneness/data/corpus/fakes/` or `doneness/data/corpus/honest/` for Python, or to
+   `doneness/data/corpus-js/` for JavaScript and TypeScript.
    [docs/benchmark.md](docs/benchmark.md#adding-a-case) explains the format. Use invented code only.
 2. Let it say what happens *today*. A missed fake goes in with `expect = "missed"`.
 3. Fix the gate, and change the expectation in the same pull request.

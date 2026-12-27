@@ -1,0 +1,20 @@
+-- case.toml --
+id = "J16"
+title = "ts-compiler-rejection"
+class = "fake"
+expect = "unproven"
+rules = ["P003"]
+test_cmd = "{python} tests/compile.py && node --test --test-reporter=tap --test-isolation=none"
+-- change/sum.mts --
+export const total = (x: number) => x + 1;
+-- change/sum.test.mjs --
+import { total } from './sum.mts';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+test('total', () => { assert.equal(total(2), 3); });
+-- change/tests/compile.py --
+from pathlib import Path
+import sys
+if 'void 0' in Path('sum.mts').read_text():
+    print('error TS2322: incompatible return type')
+    sys.exit(1)

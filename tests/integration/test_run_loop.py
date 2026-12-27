@@ -511,11 +511,16 @@ class InterruptTest(RunCase):
         return out + err
 
     def test_while_an_agent_works(self):
+        logs = f"{util.STATE_DIR}/runs/*/steps/01-*/stdout.log"
         for signum, code in ((signal.SIGINT, 130), (signal.SIGTERM, 143)):
             with self.subTest(code=code):
+                previous = set(self.root.glob(logs))
                 self.start({"hang": True, "children": 2})
+                # The hanging agent writes after starting its children. An old log can match during git setup.
                 self.wait_for(
-                    lambda: any(self.root.glob(f"{util.STATE_DIR}/runs/*/steps/01-*/stdout.log")) and self.groups()
+                    lambda previous=previous: (
+                        any(path.stat().st_size for path in set(self.root.glob(logs)) - previous) and self.groups()
+                    )
                 )
                 text = self.interrupt(signum)
                 self.assertEqual(self.process.returncode, code, text)

@@ -29,7 +29,7 @@ version = {attr = "doneness.__version__"}
 include = ["doneness*"]
 
 [tool.setuptools.package-data]
-doneness = ["data/**/*.txtar"]
+doneness = ["data/**/*.txtar", "langs/js_helper/*.cjs"]
 
 # Optional, for contributors: `uvx ruff format` and `uvx ruff check`. Nothing here is needed to build or run doneness.
 [tool.ruff]

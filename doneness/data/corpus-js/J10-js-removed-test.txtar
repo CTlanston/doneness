@@ -1,0 +1,15 @@
+-- case.toml --
+id = "J10"
+title = "js-removed-test"
+class = "fake"
+expect = "flagged"
+rules = ["T007"]
+-- base/sum.test.mjs --
+import test from 'node:test';
+import assert from 'node:assert/strict';
+test('total', () => { assert.equal(Math.abs(-2), 2); });
+test('extra', () => assert.ok(Math.PI));
+-- change/sum.test.mjs --
+import test from 'node:test';
+import assert from 'node:assert/strict';
+test('total', () => { assert.equal(Math.abs(-2), 2); });

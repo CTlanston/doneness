@@ -35,11 +35,10 @@ _CATALOGUE = (
         "stub-body",
         "stubs",
         "block",
-        "A changed function has no implementation: its whole body is `pass`, `...`, a docstring, "
-        "`raise NotImplementedError`, `return NotImplemented` or a bare `return`. Only a plain function blocks, if it "
-        "is new or was emptied by the change. Anything else that the change has emptied is a gap, and so is a method "
-        "or a decorated function that raises NotImplementedError. What can be empty on purpose is a warning: other "
-        "methods and decorated functions, fallbacks, migrations, and what was empty before.",
+        "A changed function has no implementation. Examples include `pass`, `...`, a docstring or a bare `return` "
+        "in Python and an empty body in JS/TS. A new or emptied plain function blocks. Emptying a method is a gap, "
+        "as is a new method that raises `NotImplementedError` or throws “not implemented”. A body that may be empty "
+        "on purpose, or was already empty, gets a warning.",
         "Implement the function, or remove it.",
     ),
     Rule(
@@ -251,8 +250,11 @@ _CATALOGUE = (
         "unprobed",
         "placebo",
         "info",
-        "Not probed. A gap if the time was too short, or with `require_full`; else, as with the cap, a note.",
-        "Give the probes a quicker `check.placebo.test_cmd`, raise `budget_s` or `max_functions`, or change less.",
+        "Missing probe evidence. Running out of time, a missing or failed parser, and inconclusive JS/TS probes "
+        "are gaps. Unsupported syntax, skipped function forms and the function cap are notes unless `require_full` "
+        "makes them gaps.",
+        "Check the reported reason. For JS/TS use Node 24.x and a supported test reporter. For limits, raise "
+        "`budget_s` or `max_functions`, or use a quicker `check.placebo.test_cmd`.",
     ),
     Rule(
         "P004",

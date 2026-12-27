@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import IO, Any, TextIO
 
 import doneness
-from doneness import gitio, ledger, patch, rules, util, verify
+from doneness import gitio, langs, ledger, patch, rules, util, verify
 from doneness.config import Config
 from doneness.errors import UsageError
 from doneness.gates import STATIC_GATES
@@ -89,9 +89,16 @@ def build(check: verify.Check, receipt_id: str) -> Document:
     git = None
     if ctx.in_git:
         git = {"head": gitio.head(ctx.root), "branch": gitio.branch(ctx.root), "dirty": gitio.is_dirty(ctx.root)}
-    functions = sum(
-        len(ctx.functions(item)) for item in ctx.scope.existing(role="source") if ctx.index(item.path).functions
-    )
+    sources = ctx.supporting("functions", role="source")
+    functions: int | None = 0
+    for item in sources:
+        index = ctx.cached_index(item.path)
+        if index is None and "syntax" in langs.for_path(item.path).features:
+            index = ctx.index(item.path)
+        if index is None or index.state != "ok":
+            functions = None
+            break
+        functions = (functions or 0) + len(ctx.functions(item)) + len(ctx.skipped_functions(item))
     findings = check.findings
     count = {word: sum(f.severity == word and not f.waived for f in findings) for word in rules.SEVERITIES}
     document: Document = {
@@ -305,10 +312,12 @@ def brief(finding: Document, document: Document) -> str:
         counts = (document["evidence"]["exec"] or {}).get("tests") or {}
         ratio = f"{counts['passed']}/{counts['total']} " if counts.get("total") else ""
         return f"stubbed out → {ratio}tests still pass"
+    if rule == "P002" and evidence.get("mutant_words"):
+        return "tests still pass when it throws"
     if rule == "B001":
         context = evidence.get("context") if finding["severity"] == "warn" else None
         doubt = "" if context is None else ", as before" if context == "unchanged" else ", maybe on purpose"
-        return _STUB.get(evidence.get("form", ""), message) + doubt
+        return (evidence.get("brief") or _STUB.get(evidence.get("form", ""), message)) + doubt
     if rule == "B003":
         return "“" + util.one_line(evidence["line_text"], 46) + "”"
     if rule == "G001":
@@ -508,7 +517,8 @@ def _sentence(finding: Document, document: Document) -> str:
     counts = (document["evidence"]["exec"] or {}).get("tests") or {}
     if finding["rule"] == "P001" and counts.get("total"):
         sentinel = " and with a sentinel object" if len(finding["evidence"]["runs"]) > 2 else ""
-        message += f" ({counts['passed']}/{counts['total']} passed with `return None`{sentinel})"
+        shown = finding["evidence"].get("mutant_words", {}).get("A", "return None")
+        message += f" ({counts['passed']}/{counts['total']} passed with `{shown}`{sentinel})"
     return message + "."
 
 
@@ -744,9 +754,12 @@ def _plan_stub(root: Path, finding: Document) -> tuple[dict[str, bytes | None], 
     start, end = evidence["span"]
     source = (root / path).read_bytes()
     content = source[:start] + run["replacement"].encode("utf-8") + source[end:]
+    words = evidence.get("mutant_words", {})
+    if run["mutant"] == "C" and "C" in words:
+        return {path: content}, f"{path}: body of {name} → {words['C']}", f"with {name} throwing"
     if run["mutant"] == "C":
         return {path: content}, f"{path}: body of {name} → raise", f"with {name} raising"
-    shown = "return None" if run["mutant"] == "A" else run["replacement"]
+    shown = words.get("A", "return None") if run["mutant"] == "A" else run["replacement"]
     return {path: content}, f"{path}: body of {name} → {shown}", f"with {name} gutted"
 
 

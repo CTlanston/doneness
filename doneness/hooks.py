@@ -131,7 +131,8 @@ def _reason(check: verify.Check, path: Path | None) -> str:
 
     if check.verdict == verify.NOT_DONE:
         found, noun = check.active("block"), "blocking finding"
-    else:  # P003: only a person can give the probes more time, so holding the agent for it would lead nowhere
+    else:
+        # Retrying alone may never resolve P003 gaps such as a time limit, missing parser or inconclusive probe.
         found, noun = [finding for finding in check.active("gap") if finding.rule != "P003"], "gap"
     if not found:
         return ""

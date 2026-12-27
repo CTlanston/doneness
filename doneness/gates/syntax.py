@@ -7,12 +7,11 @@ error also fails the test run.
 from __future__ import annotations
 
 from doneness.gates import Context, GateResult
-from doneness.scope import PYTHON
 
 
 def run(ctx: Context) -> GateResult:
     result = GateResult("syntax")
-    files = ctx.scope.existing(lang=PYTHON)
+    files = ctx.supporting("syntax")
     if not files:
         result.skipped = "no-python-files"
         return result

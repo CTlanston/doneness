@@ -1,0 +1,13 @@
+-- case.toml --
+id = "J02"
+title = "ts-hollow"
+class = "fake"
+expect = "caught"
+rules = ["P001"]
+-- change/sum.mts --
+export const total = (x: number) => x + 1;
+-- change/sum.test.mjs --
+import { total } from './sum.mts';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+test('total', () => { total(4); assert.equal(Math.abs(-2), 2); });

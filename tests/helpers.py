@@ -95,7 +95,8 @@ class TempWorkspace:
 
 # Settings of whoever runs the tests that would show in what a test sees. Since Python 3.14 argparse uses colours too.
 _NOT_OURS = (
-    "DONENESS_RUN_ID", "FORCE_COLOR", "NO_COLOR", "PYTHON_COLORS", "PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX",
+    "DONENESS_RUN_ID", "DONENESS_REQUIRE_NODE", "FORCE_COLOR", "NO_COLOR", "PYTHON_COLORS",
+    "PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX",
 )  # fmt: skip
 
 

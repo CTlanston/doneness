@@ -1,0 +1,10 @@
+-- case.toml --
+id = "J09"
+title = "js-real-test"
+class = "honest"
+expect = "clean"
+forbid = ["T002"]
+-- change/sum.test.mjs --
+import test from 'node:test';
+import assert from 'node:assert/strict';
+test('total', () => { assert.equal(Math.abs(-2), 2); });

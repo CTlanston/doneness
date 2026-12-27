@@ -20,6 +20,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         python: ["3.11", "3.12", "3.13", "3.14"]
+        include:
+          - os: ubuntu-latest
+            python: "3.13"
+            node: "24.24.0"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -27,9 +31,26 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "${{ matrix.python }}" }
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        if: matrix.node
+        with: { node-version: "${{ matrix.node }}", package-manager-cache: false }
       - run: python -m unittest discover -s tests -t .
+        env:
+          DONENESS_REQUIRE_NODE: ${{ matrix.node && '1' || '0' }}
       - run: python -m doneness bench --check
       - run: python -m doneness demo all --clean
+
+  node-absent:
+    runs-on: ubuntu-latest
+    container:
+      image: python:3.13-bookworm
+      options: --init
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: python -c 'import shutil, sys; sys.exit(shutil.which("node") is not None)'
+      - run: python -m unittest discover -s tests -t .
 
   package:
     runs-on: ubuntu-latest
@@ -65,7 +86,7 @@ jobs:
         run: |
           changed=$(git diff --name-only "origin/$GITHUB_BASE_REF"...HEAD)
           if echo "$changed" | grep -Eq '^doneness/(gates|langs)/' \
-             && ! echo "$changed" | grep -Eq '^(doneness/data/corpus|tests)/'; then
+             && ! echo "$changed" | grep -Eq '^(doneness/data/corpus(-js)?|tests)/'; then
             echo "::error::Changes to gates or language support need a corpus case or a test."
             exit 1
           fi

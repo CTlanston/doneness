@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import configparser
-import json
 import os
 import re
-import tomllib
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from doneness import gitio, util
+from doneness import gitio, langs, runners, util
 from doneness.config import CONFIG_NAME, Config
 from doneness.errors import UsageError
 
@@ -19,20 +16,9 @@ PYTHON = "python"
 JS = "js"
 CODE = "code"
 
-_EXTENSIONS = {
-    PYTHON: ("py",),
-    JS: ("js", "jsx", "ts", "tsx", "mjs", "cjs"),
-    CODE: (
-        "go", "rs", "swift", "java", "kt", "rb", "c", "h", "cc", "cpp", "cs", "php", "m", "mm", "scala", "sh",
-    ),
-}  # fmt: skip
-_TIER = {extension: tier for tier, extensions in _EXTENSIONS.items() for extension in extensions}
-
 
 def language(path: str) -> str | None:
-    """Language tier of a file by extension, or None when it is not code."""
-    name = path.rsplit("/", 1)[-1]
-    return _TIER.get(name.rsplit(".", 1)[-1].lower()) if "." in name else None
+    return langs.tier(path)
 
 
 def role(path: str, test_globs: Sequence[str]) -> str:
@@ -277,98 +263,8 @@ def judged_by(
 # Test command
 
 
-def _ini_has(path: Path, section: str) -> bool:
-    data = util.read_bytes(path)
-    if data is None:
-        return False
-    parser = configparser.RawConfigParser(strict=False, allow_no_value=True)
-    try:
-        parser.read_string(data.decode("utf-8", "replace"))
-    except configparser.Error:
-        return f"[{section}]".encode() in data
-    return parser.has_section(section)
-
-
-def _uses_pytest(root: Path, cfg: Config, in_git: bool) -> bool:
-    if (root / "pytest.ini").is_file() or _ini_has(root / "tox.ini", "pytest"):
-        return True
-    if _ini_has(root / "setup.cfg", "tool:pytest"):
-        return True
-    pyproject = util.read_bytes(root / "pyproject.toml")
-    if pyproject is not None:
-        try:
-            tool = tomllib.loads(pyproject.decode("utf-8", "replace")).get("tool", {})
-            if "ini_options" in tool.get("pytest", {}):
-                return True
-        except (tomllib.TOMLDecodeError, AttributeError, TypeError):
-            pass
-    files = workspace_files(root, cfg, in_git=in_git)
-    return any(path.rsplit("/", 1)[-1] == "conftest.py" for path in files) or _written_for_pytest(root, files)
-
-
-_IMPORTS_PYTEST = re.compile(rb"^[ \t]*(?:import|from)[ \t]+pytest\b", re.MULTILINE)
-_BARE_TEST = re.compile(rb"^(?:async[ \t]+)?def[ \t]+test\w*[ \t]*\(", re.MULTILINE)
-_TEST_CASE = re.compile(rb"\b(?:unittest|TestCase)\b")
-
-
-def _written_for_pytest(root: Path, files: Iterable[str]) -> bool:
-    """True when the tests import pytest, or are bare functions throughout. ``unittest`` would not find those."""
-    bare = classes = False
-    for path in files:
-        name = path.rsplit("/", 1)[-1]
-        if name.endswith(".py") and (name.startswith("test") or name.endswith("_test.py")):
-            source = util.read_bytes(root / path) or b""
-            if _IMPORTS_PYTEST.search(source):
-                return True
-            bare = bare or _BARE_TEST.search(source) is not None
-            classes = classes or _TEST_CASE.search(source) is not None
-    return bare and not classes
-
-
-def _unittest_command(root: Path) -> str | None:
-    for name in ("tests", "test"):
-        directory = root / name
-        if directory.is_dir() and any(directory.rglob("test*.py")):
-            top = " -t ." if (directory / "__init__.py").is_file() else ""
-            return f"{{user_python}} -m unittest discover -s {name}{top}"
-    return None
-
-
-def _npm_command(root: Path) -> str | None:
-    data = util.read_bytes(root / "package.json")
-    if data is None:
-        return None
-    try:
-        script = json.loads(data).get("scripts", {}).get("test", "")
-    except (ValueError, AttributeError):
-        return None
-    usable = isinstance(script, str) and script.strip() and "no test specified" not in script
-    return "npm test --silent" if usable else None
-
-
-def _make_command(root: Path) -> str | None:
-    data = util.read_bytes(root / "Makefile")
-    return "make test" if data and re.search(rb"^test:", data, re.MULTILINE) else None
-
-
 def find_test_command(root: Path, cfg: Config, *, in_git: bool) -> tuple[str, str]:
-    """Return ``(command template, where it came from)``; both empty when there is none."""
-    if cfg.check.test_cmd.strip():
-        return cfg.check.test_cmd, "configured"
-    if _uses_pytest(root, cfg, in_git):
-        return "{user_python} -m pytest -q", "detected: pytest"
-    detected: tuple[tuple[str | None, str], ...] = (
-        (_unittest_command(root), "unittest"),
-        (_npm_command(root), "package.json"),
-        ("go test ./..." if (root / "go.mod").is_file() else None, "go.mod"),
-        ("cargo test" if (root / "Cargo.toml").is_file() else None, "Cargo.toml"),
-        ("swift test" if (root / "Package.swift").is_file() else None, "Package.swift"),
-        (_make_command(root), "Makefile"),
-    )
-    for command, origin in detected:
-        if command:
-            return command, f"detected: {origin}"
-    return "", ""
+    return runners.detect(root, cfg, in_git=in_git)
 
 
 def same_effect(root: Path, one: Config, other: Config, *, in_git: bool) -> bool:
