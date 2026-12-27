@@ -191,19 +191,25 @@ class DarwinProcessStartTest(unittest.TestCase):
     PID = 4321
     SIZE = 136  # sizeof(struct proc_bsdinfo)
 
+    def look_up(self):
+        """Ask as on a Mac: the platform says so, and there is no /proc to read."""
+        with mock.patch.object(sys, "platform", "darwin"), mock.patch.object(util, "read_bytes", return_value=None):
+            return patch._process_start(self.PID)
+
     def process_start(self, filled=SIZE, answered_pid=PID):
         answer = bytearray(self.SIZE)
         struct.pack_into("=I", answer, 12, answered_pid)  # pbi_pid
         struct.pack_into("=QQ", answer, 120, 1_700_000_000, 42)  # pbi_start_tvsec, pbi_start_tvusec
 
         def proc_pidinfo(pid, flavor, arg, buffer, size):
+            self.assertGreaterEqual(size, len(answer))  # before the copy, which would write past a smaller buffer
             ctypes.memmove(buffer, bytes(answer), len(answer))
             return filled
 
         with mock.patch.object(ctypes, "CDLL") as cdll:
             native = cdll.return_value.proc_pidinfo
             native.side_effect = proc_pidinfo
-            started = patch._process_start_darwin(self.PID)
+            started = self.look_up()
         cdll.assert_called_once_with("/usr/lib/libproc.dylib", use_errno=True)
         self.assertEqual(native.call_args.args[:3], (self.PID, 3, 0))  # 3 is PROC_PIDTBSDINFO
         self.assertEqual(native.call_args.args[4], self.SIZE)
@@ -226,7 +232,7 @@ class DarwinProcessStartTest(unittest.TestCase):
 
     def test_libproc_cannot_be_loaded(self):
         with mock.patch.object(ctypes, "CDLL", side_effect=OSError("not there")):
-            self.assertIsNone(patch._process_start_darwin(self.PID))
+            self.assertIsNone(self.look_up())
 
 
 class CrashTest(PatchCase):
@@ -280,6 +286,8 @@ class CrashTest(PatchCase):
         self.die_during_an_experiment()
         path = self.state / patch.JOURNAL
         journal = json.loads(path.read_text())
+        self.assertTrue(journal.get("pid_started"))
+        self.assertNotEqual(journal["pid_started"], patch._process_start(os.getpid()))
         path.write_text(json.dumps({**journal, "pid": os.getpid()}))  # alive, but started at another time
         self.assertEqual(patch.recover(self.root).conflicts, [])
         self.assert_untouched()
