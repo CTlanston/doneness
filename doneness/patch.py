@@ -232,13 +232,8 @@ def _process_start(pid: int) -> str | None:
     if data is not None:
         fields = data.rpartition(b")")[2].split()
         return fields[19].decode("ascii") if len(fields) > 19 else None
-    if sys.platform == "darwin":
-        return _process_start_darwin(pid)
-    return None
-
-
-def _process_start_darwin(pid: int) -> str | None:
-    """Start time from ``proc_pidinfo``. macOS has no ``/proc``."""
+    if sys.platform != "darwin":
+        return None
 
     class _ProcBsdInfo(ctypes.Structure):
         _fields_ = [

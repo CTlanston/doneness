@@ -234,6 +234,8 @@ class CrashTest(PatchCase):
         self.die_during_an_experiment()
         path = self.state / patch.JOURNAL
         journal = json.loads(path.read_text())
+        self.assertTrue(journal.get("pid_started"))
+        self.assertNotEqual(journal["pid_started"], patch._process_start(os.getpid()))
         path.write_text(json.dumps({**journal, "pid": os.getpid()}))  # alive, but started at another time
         self.assertEqual(patch.recover(self.root).conflicts, [])
         self.assert_untouched()
