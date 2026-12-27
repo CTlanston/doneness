@@ -31,7 +31,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "${{ matrix.python }}" }
-      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: matrix.node
         with: { node-version: "${{ matrix.node }}", package-manager-cache: false }
       - run: python -m unittest discover -s tests -t .
@@ -73,7 +73,7 @@ jobs:
         with: { fetch-depth: 0, persist-credentials: false }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.13" }
-      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: "24.24.0", package-manager-cache: false }
       # The report goes to the log as well as the summary. `shell: bash` sets pipefail, so the verdict still decides.
       - run: python -m doneness check --base "origin/$GITHUB_BASE_REF" --format md | tee -a "$GITHUB_STEP_SUMMARY"
